@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import Image from "next/image";
 import type { Locale } from "@/lib/auth";
 import type { ReportCategory } from "@/lib/reports";
 import { buildXlsx } from "@/lib/reports-export.mjs";
+import { DocumentHeader } from "@/components/document-header";
 
 type CatalogItem = { category: ReportCategory; entities: { id: string; name: string }[] };
 type ReportRow = Record<string, string | null>;
@@ -482,9 +482,8 @@ export function ReportsManager({ locale }: { locale: Locale }) {
       {category ? (
         <section className="reports-result">
           {report && <header className="reports-print-header">
-            <Image src="/mojo-logo.png" alt={copy.organization} width={1820} height={820} />
+            <DocumentHeader />
             <div>
-              <span>{copy.organization}</span>
               <h2>{copy[category]}</h2>
               <p>{copy.descriptions[category]}</p>
               <p>{copy.from}: {formatDate(report.from)} – {copy.to}: {formatDate(report.to)}</p>

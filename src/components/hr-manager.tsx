@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { DocumentHeader } from "@/components/document-header";
 
 interface Employee {
   id: string; employee_code: string; first_name: string; last_name: string;
@@ -371,7 +372,8 @@ export function HrManager({ canManage, canManageAttendance }: { canManage: boole
           <label>Devise<select name="currency"><option value="USD">USD</option><option value="HTG">HTG</option></select></label>
           <button className="button" type="submit">Calculer la paie</button>
         </form>}
-        <div className="hr-panel table-scroll">
+        <div className="hr-panel table-scroll hr-payroll-print">
+          <DocumentHeader />
           <div className="panel-heading"><div><span className="eyebrow">CONFIDENTIEL</span><h3>Cycles de paie</h3></div><a className="button button-secondary" href="/api/v1/hr/payroll/report">Exporter la masse salariale</a></div>
           <table><thead><tr><th>Période</th><th>Employés</th><th>Net estimé</th><th>Statut</th><th>Workflow</th><th>Bulletins</th></tr></thead>
             <tbody>{payroll?.runs.map((run) => <tr key={run.id}><td><strong>{run.period_label}</strong><span className="table-sub">{run.period_start} — {run.period_end}</span></td><td>{run.entries.length}</td><td>{run.entries.reduce((sum, entry) => sum + Number(entry.net_amount), 0).toLocaleString("fr-FR", { minimumFractionDigits: 2 })}</td><td>{statusLabels[run.status] || run.status}</td><td>{canManage && <div className="hr-action-row">

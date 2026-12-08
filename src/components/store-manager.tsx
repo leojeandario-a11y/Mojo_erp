@@ -4,6 +4,7 @@ import Image from "next/image";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Locale } from "@/lib/auth";
 import { hasEntityPermission } from "@/lib/permissions";
+import { DocumentHeader } from "@/components/document-header";
 
 type StoreProduct = {
   id: string;
@@ -1009,7 +1010,8 @@ export function StoreManager({ locale, user }: { locale: Locale; user: { id: str
       </form>
     </div>}
     {receipt && <div className="store-dialog-backdrop store-receipt-backdrop"><section className="operations-panel store-receipt">
-      <span className="eyebrow">MoJo PIKtures</span><p>#19 rue magonès, Pétion-Ville · 34 17 1586</p>
+      <DocumentHeader />
+      <p>#19 rue magonès, Pétion-Ville · 34 17 1586</p>
       <h2>{text("receipt")}</h2><p>{receipt.sale.receiptNumber}</p>
       <p>{new Date(receipt.sale.soldAt).toLocaleString(locale)} · {text("cashier")}: {user.fullName}</p>
       <div>{receipt.items.map((item, index) => <div key={`${item.sku}-${index}`}><span>{item.name} · {item.quantity} × {item.unitPrice}</span><strong>{item.lineTotal} {receipt.sale.currency}</strong></div>)}</div>

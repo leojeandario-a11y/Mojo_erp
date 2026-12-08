@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { Locale } from "@/lib/auth";
 import { translate } from "@/lib/i18n";
 import { formatMoney } from "@/lib/money.mjs";
+import { DocumentHeader } from "@/components/document-header";
 
 type Currency = "HTG" | "USD";
 type FundTab = "overview" | "rates" | "contributions" | "withdrawals" | "reports";
@@ -614,6 +615,7 @@ export function EmergencyFundManager({ locale }: { locale: Locale }) {
                           {text("fundPrintReport")}
                         </button>
                       </div>
+                      <DocumentHeader />
                       <p className="approval-card-meta">{report.from} – {report.to}</p>
                       <dl className="fund-summary">
                         <div><dt>{text("fundOpeningBalance")}</dt><dd>{formatMoney(report.summary.opening_balance, report.currency, locale)}</dd></div>
