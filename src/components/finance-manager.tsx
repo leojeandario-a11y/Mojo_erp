@@ -166,6 +166,7 @@ export function FinanceManager({
       setRateNotice(text(selectedRate ? "exchangeRateUpdated" : "exchangeRateSaved"));
       setSelectedRate(null);
       await loadRates();
+      window.dispatchEvent(new Event("finance-exchange-rate-updated"));
     } catch (cause) {
       setRateError(cause instanceof Error ? cause.message : text("requestFailed"));
     }
@@ -183,6 +184,7 @@ export function FinanceManager({
       }
       setRateNotice(text("deleteRecord"));
       await loadRates();
+      window.dispatchEvent(new Event("finance-exchange-rate-updated"));
     } catch (cause) {
       setRateError(cause instanceof Error ? cause.message : text("requestFailed"));
     }

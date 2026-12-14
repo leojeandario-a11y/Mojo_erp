@@ -150,10 +150,162 @@ Le démarrage Docker et la création du premier administrateur sont documentés 
 du moteur Docker et la disponibilité des ports; le port PostgreSQL local a déjà été
 en conflit et `DB_HOST_PORT=5433` peut être nécessaire.
 
+## Configuration Jitsi locale complète — état au 2026-12-14
+
+### Architecture déployée
+
+- ERP Next.js : conteneur `mojoerp-app-1`, accessible sur `http://localhost:3000`.
+- PostgreSQL : conteneur `mojoerp-db-1`, port hôte `127.0.0.1:5433`.
+- Jitsi Meet : version Docker `stable-11509-2`, déployée hors dépôt ERP dans
+  `C:\jitsi-test`.
+- Configuration persistante Jitsi : `C:\jitsi-meet-cfg`.
+- Certificats locaux : `C:\jitsi-certs`.
+- Nom HTTPS local : `https://jitsi.localhost`.
+- Port HTTPS Jitsi : hôte `443 -> conteneur 8443`.
+- Port HTTP Jitsi : hôte `80 -> conteneur 8000`.
+- Port média JVB : UDP `10000`.
+- Port privé Colibri/JVB : hôte `127.0.0.1:8081 -> conteneur 8080`.
+- Conteneurs actifs : `jitsi-test-web-1`, `jitsi-test-prosody-1`,
+  `jitsi-test-jicofo-1`, `jitsi-test-jvb-1`.
+
+### Configuration JWT/Jitsi
+
+- Authentification Jitsi : `AUTH_TYPE=jwt`.
+- L’authentification par JWT est active avec `ENABLE_AUTH=1`.
+- L’accès invité est activé avec `ENABLE_GUESTS=1`.
+- Identifiant applicatif utilisé par Jitsi : `JWT_APP_ID=mojo-erp-local`.
+- La même valeur doit être placée dans `JITSI_APP_ID` de `.env`.
+- Le secret JWT Jitsi est un secret aléatoire de 32 octets encodé en 64 caractères
+  hexadécimaux. Il est placé dans `JWT_APP_SECRET` du `.env` Jitsi et doit avoir
+  exactement la même valeur dans `JITSI_APP_SECRET` du `.env` ERP.
+- Le secret ne doit jamais être écrit dans Git, les scripts, les journaux, les captures
+  ou les conversations.
+- `JITSI_DOMAIN=jitsi.localhost`, `JITSI_APP_ID=mojo-erp-local` et
+  `JITSI_APP_SECRET=<secret partagé>` sont synchronisés dans le conteneur applicatif.
+- La durée du jeton est limitée à une heure par `src/lib/jitsi-token.mjs`.
+- Le jeton porte l’audience `jitsi`, l’émetteur `mojo-erp-local`, le nom de la salle,
+  l’identité utilisateur, le nom affiché et le droit modérateur.
+- La salle ERP porte le nom `mojo-<meeting_uuid_sans_tirets>`.
+- Le navigateur ne reçoit pas le secret JWT; seuls le domaine, le nom de salle, le jeton
+  signé et le nom affiché sont retournés par l’API.
+
+### Certificat HTTPS local
+
+- Jitsi utilise initialement un certificat auto-signé généré par son conteneur web.
+- Windows et Chrome ne faisaient pas confiance à ce certificat.
+- Le dossier `C:\jitsi-certs` contient maintenant un certificat mkcert pour
+  `jitsi.localhost`, `127.0.0.1` et `::1`, avec une clé privée séparée.
+- Le certificat est installé dans la racine locale approuvée de Windows avec
+  `mkcert -install`.
+- Les fichiers mkcert sont copiés dans le conteneur Jitsi à
+  `/storage/keys/cert.crt` et `/storage/keys/cert.key`, puis le service `web`
+  est redémarré.
+- Après redémarrage, `https://jitsi.localhost` charge Jitsi Meet sans erreur de
+  certificat dans le navigateur intégré.
+- Cette configuration est valide pour un test local uniquement. Pour un usage public,
+  remplacer `jitsi.localhost` par un vrai domaine DNS et utiliser un certificat valide
+  délivré par une autorité publique ou un certificat géré par un proxy TLS.
+
+### Intégration Docker/ERP
+
+- `docker-compose.yml` transmet `JITSI_DOMAIN`, `JITSI_APP_ID` et
+  `JITSI_APP_SECRET` au service ERP.
+- `docker-compose.yml` transmet aussi ces trois variables comme arguments de build.
+- `Dockerfile` les reçoit dans l’étape `builder` afin que les en-têtes CSP Next.js
+  soient construits avec `https://jitsi.localhost`.
+- `next.config.ts` autorise Jitsi dans `frame-src` et autorise caméra/microphone
+  pour `https://jitsi.localhost`.
+- Le conteneur ERP doit être reconstruit après toute modification des variables Jitsi.
+- Commande locale de redéploiement ERP :
+
+```powershell
+docker compose up -d --build app
+```
+
+- Commandes locales Jitsi :
+
+```powershell
+cd C:\jitsi-test
+docker compose ps
+docker compose up -d
+docker compose restart web
+docker compose logs --tail=100 web prosody jicofo jvb
+```
+
+### Rôles, permissions et RLS
+
+- L’administrateur `mojopiktures@gmail.com` possède les rôles `super_admin` et `dg`.
+- Le rôle DG a été ajouté en base avec son UUID après le premier test HTTP 403.
+- Cette attribution du rôle DG a été effectuée directement dans la base locale
+  `mojo_erp`; elle ne provient pas d’une nouvelle migration SQL versionnée.
+- Elle doit être reproduite sur toute autre base ou tout nouvel environnement si le
+  même utilisateur doit planifier une réunion Jitsi.
+- Cette attribution est nécessaire à deux niveaux :
+  - le contrôleur API exige `collaboration.meeting.schedule` et un rôle directeur
+    ou `super_admin`;
+  - la politique RLS `collaboration_meetings_create` exige
+    `collaboration_user_is_director(app_user_id())`, rôle actuellement limité aux
+    rôles DG, DAF, DRH, Affaires, Marketing, Opérations et Gestionnaire Stock.
+- Le code ERP autorise maintenant explicitement `super_admin` pour créer une réunion
+  dans l’interface et dans `POST /api/v1/collaboration/meetings`.
+- Le droit reste protégé par `collaboration.meeting.schedule`; il n’ouvre pas les
+  réunions à tous les utilisateurs.
+- Les administrateurs qui possèdent `*` récupèrent cette permission via les rôles,
+  mais une nouvelle session est nécessaire après toute modification de rôle.
+- Se déconnecter puis se reconnecter recharge les nouveaux rôles dans la session.
+
+### Recette réalisée
+
+- L’API `GET /api/v1/collaboration/meetings` retourne Jitsi configuré.
+- `POST /api/v1/collaboration/meetings` a créé la réunion
+  `484ec97c-32d6-48cc-ad89-e30b3cd33d8f` avec HTTP 201.
+- Aucun invité externe n’a été créé; le participant MoJo est ajouté comme organisateur
+  avec le statut `accepted`.
+- La réunion reste dans la liste comme `scheduled`.
+- Le bouton `Rejoindre dans l’ERP · Jitsi` charge `/external_api.js` depuis
+  `https://jitsi.localhost`.
+- L’endpoint `/api/v1/collaboration/meetings/{id}/room` délivre un jeton non cacheable
+  uniquement à l’organisateur ou à une personne invitée active.
+- La salle Jitsi s’est chargée dans l’iframe avec le nom de réunion, la liste des
+  participants, les contrôles caméra/micro et le badge modérateur pour MoJo.
+- Jitsi Meet expose ensuite les boutons « Activer votre micro » et « Activer votre vidéo ».
+- La salle a ensuite enregistré un état `conference.destroyed` lors de sa fermeture.
+- Cette preuve confirme le chargement intégré, l’autorisation JWT et l’identification
+  comme modérateur; elle ne remplace pas un appel réel entre deux appareils.
+
+### Blocages locaux observés et solutions
+
+- Les noms de dossier Windows contenant des caractères accentués ont été refusés par
+  Docker pour certains volumes Jitsi; la configuration a donc été déplacée sous
+  `C:\jitsi-test` et `C:\jitsi-meet-cfg`.
+- Les ports Windows réservés ont provoqué des conflits. Jitsi utilise maintenant
+  le Colibri hôte `8081` au lieu de `8080`.
+- L’ancienne page Jitsi avec certificat auto-signé produisait
+  `ERR_CERT_AUTHORITY_INVALID`; elle est remplacée par le certificat mkcert.
+- Une première réservation rencontrait une violation RLS après le passage HTTP 403.
+  Le rôle DG et une reconnexion ont résolu l’exception RLS.
+- JVB annonce son adresse publique via STUN; pour une autre machine ou réseau, les
+  paramètres `JVB_ADVERTISE_IPS`, UDP `10000` et le pare-feu peuvent nécessiter
+  une adaptation.
+
+### Limites actuelles avant production
+
+- Aucun test caméra/micro réel avec deux appareils n’a encore été terminé.
+- Aucun test audio bidirectionnel, perte réseau, latence, pare-feu distant ou mobilité
+  Wi-Fi/4G n’a encore été exécuté.
+- Aucun domaine public, DNS, certificat public, proxy inverse TLS ou NAT JVB de
+  production n’est configuré.
+- Le port 443/80 et l’UDP 10000 doivent être accessibles selon la topologie finale.
+- L’authentification OAuth Google reste séparée de Jitsi.
+- La fermeture de la salle locale doit être testée du côté organisateur et invité.
+
 ## Journal de progression
 
 | Date | Lot / étape | Progression et preuves | Vérifications / recette | Blocage et prochaine étape |
 |---|---|---|---|---|
+| 2026-12-14 | Finance — rafraîchissement immédiat du taux dans le header | Le taux enregistré ou modifié en Finance n’était pas mis à jour dans l’AppShell après soumission; seul un rechargement complet affichait la nouvelle valeur. Un événement navigateur `finance-exchange-rate-updated` est ajouté après enregistrement, modification ou suppression, et `AppShell` recharge `/api/v1/exchange-rates/latest` à sa réception. | `npm run typecheck` réussi; `npm test` 58/58 inclut un test ciblé du rafraîchissement du header. Navigateur vérifié: le taux `140.00000000` enregistré au `2026-12-14` affiche `Dernier taux: 1 USD = 140,00 HTG · 14/12/2026` sans rechargement manuel. Application reconstruite et déployée sur le port 3000. | Aucun; la suite doit être reprise après les prochaines modifications du flux Finance. |
+| 2026-12-14 | Lot 18 / Jitsi — réunion intégrée lancée | Le compte Super Administrator a été reconnu comme DG dans la session, la réunion `Réunion vidéo MoJo - test local` a été créée via `POST /api/v1/collaboration/meetings` avec HTTP 201, puis ouverte dans `https://jitsi.localhost` depuis l’ERP sur le port 3000. Jitsi Meet s’affiche dans l’iframe de l’ERP, le participant MoJo est identifié comme modérateur et la salle utilise le badge JWT/modérateur du serveur. Le certificat local a été remplacé par un certificat mkcert approuvé par Windows. | `GET /api/v1/collaboration/meetings` retourne Jitsi configuré; le jeton JWT de salle a été chargé par l’endpoint sécurisé; l’interface Jitsi affiche les participants, les contrôles microphone/caméra et les droits modérateur; Jitsi a confirmé `conference.destroyed` lors de la fermeture. `npm run typecheck` et les 58 tests passent. | Un transfert audio/vidéo réel, un deuxième appareil, les autorisations caméra/micro du poste et la fermeture du côté invité restent à valider. |
+| 2026-12-14 | Lot 18 / Jitsi — déploiement Docker local complet | Docker Desktop, WSL2 et les dépendances Node sont opérationnels après mise à jour de Windows. Jitsi Meet stable-11509-2 tourne en Docker avec JWT sur `https://jitsi.localhost`, HTTPS hôte 443, HTTP hôte 80 et média UDP 10000. JVB expose en plus Colibri hôte `127.0.0.1:8081`. Les variables JITSI_DOMAIN, JITSI_APP_ID et JITSI_APP_SECRET sont maintenant transmises à la fois au build Docker et au runtime ERP. `docker-compose.yml` et `Dockerfile` ont été corrigés pour recevoir ces variables. Jitsi est stocké hors du dépôt sous `C:\jitsi-test`, `C:\jitsi-meet-cfg` et `C:\jitsi-certs`; un certificat mkcert remplace le certificat auto-signé initial. | Jitsi `/` et `/external_api.js` retournent HTTP 200; l’ERP `/api/health` retourne HTTP 200; les quatre conteneurs Jitsi sont actifs; Prosody/Jicofo/JVB se connectent aux services internes. JWT de salle vérifié côté serveur et interface intégrée chargée dans Chromium. | Les 58 tests automatisés ne remplacent pas une recette caméra/micro/audio externe. Restent à valider: deuxième participant, pare-feu/NAT réel, UDP 10000 depuis un autre appareil, DNS/publication TLS et comportement redémarrage/reprise. |
 | 2026-12-03 | Documents — en-tête MoJo à l’écran et à l’impression | L’image fournie `public/MoJo Header.png` est intégrée dans les rapports, rapports du fonds d’urgence, reçus du Store et synthèse des cycles de paie. Son espace blanc inférieur est recadré pour utiliser le bandeau sans déformer le visuel. L’image reste une seule fois dans le flux normal de chaque document : elle n’est pas répétée sur les pages suivantes. Le nom MoJoPIKtures en doublon sous le bandeau a été retiré du rapport et du reçu; l’adresse du reçu est conservée. Le titre du domaine (p. ex. « Finance ») est centré sous le bandeau sur le rapport imprimé. | Les 4 sorties imprimables incluent le composant commun; `npm test` (57/57), typecheck, lint et `git diff --check` réussis. Vérification navigateur du rapport en mode écran et impression : image chargée, un en-tête dans le document, styles de pagination sans répétition; `/login`, image et `/api/health` répondent 200 sur le serveur ERP 3001. Aucune donnée métier créée. | Les pièces jointes téléversées originales et les exports CSV/Excel ne sont pas altérés par l’impression HTML. |
 | 2026-12-03 | Développement — rétablissement du rechargement à chaud | Après la mise à niveau Next.js 16.5, l’accès local par `127.0.0.1` était refusé pour l’endpoint WebSocket HMR : les pages répondaient, mais le navigateur répétait les échecs de handshake. Ajout de `127.0.0.1` uniquement à `allowedDevOrigins`; la tâche VS Code démarre explicitement le serveur ERP sur 3001. | Handshake WebSocket HMR établi après redémarrage, sans erreur console pendant le contrôle; page stable 15 s, une seule navigation principale et `/login` ainsi que `/api/health` répondent 200. `npm run typecheck`, `npm run lint`, `npm test` (52/52) et `git diff --check` réussis. Le port 3000 sert une autre application et n’a pas été modifié. | Limiter l’origine autorisée à cette adresse locale; ne pas autoriser d’origines externes par joker. |
 | 2026-12-03 | Maintenance — mise à niveau de sécurité Next.js | Dépendance minimale relevée de `^16.4.2` à `^16.5.0`; le lockfile installe Next.js 16.5.0, dernière version stable publiée à la date de cette vérification. Cela corrige les avis Next.js de l’audit de novembre, qui affectaient 16.0.0–16.4.4. | `npm audit --omit=dev` : 0 vulnérabilité; `npm run typecheck`, `npm run lint`, `npm test` (52/52), `npm run build` et `git diff --check` réussis. L’audit complet relève encore 8 avis dans les dépendances de développement (dont 1 critique dans `cross-spawn` et 7 modérés dans l’outillage TypeScript ESLint/`minimatch`); ils ne proviennent pas de Next.js et restent à traiter séparément. | Le [calendrier de sécurité Next.js](https://nextjs.org/blog/upcoming-nextjs-security-release-december-2026) annonce un autre correctif le 2026-12-15 sur la branche 16.5.x; réexécuter l’audit et mettre à niveau dès publication. L’audit de production est propre pour les avis connus à cette date, sans préjuger de ceux qui seront divulgués le 15/12. |

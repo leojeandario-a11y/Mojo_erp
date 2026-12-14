@@ -14,7 +14,7 @@ export default async function CollaborationPage() {
       canAnnounceGlobal={hasPermission(user, "collaboration.announcement.global")}
       departmentCode={getDirectorDepartmentCode(user.roles)}
       canScheduleMeetings={hasPermission(user, "collaboration.meeting.schedule")
-        && (isCollaborationDirector(user.roles) || user.roles.includes("dg"))}
+        && (isCollaborationDirector(user.roles) || user.roles.includes("dg") || user.roles.includes("super_admin"))}
       canCreateGroups={hasPermission(user, "collaboration.chat.group.create")
         && (isCollaborationDirector(user.roles) || user.roles.includes("dg"))}
       canReadDirectorsChat={hasPermission(user, "collaboration.chat.directors.read")

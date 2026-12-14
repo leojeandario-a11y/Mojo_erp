@@ -33,7 +33,12 @@ services:
     entrypoint: ["bash", "/work/scripts/migrate.sh"]
 
   app:
-    build: .
+    build:
+      context: .
+      args:
+        JITSI_DOMAIN: ${JITSI_DOMAIN:-}
+        JITSI_APP_ID: ${JITSI_APP_ID:-}
+        JITSI_APP_SECRET: ${JITSI_APP_SECRET:-}
     restart: unless-stopped
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -51,6 +56,9 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      JITSI_DOMAIN: ${JITSI_DOMAIN:-}
+      JITSI_APP_ID: ${JITSI_APP_ID:-}
+      JITSI_APP_SECRET: ${JITSI_APP_SECRET:-}
     ports:
       - "127.0.0.1:3000:3000"
 

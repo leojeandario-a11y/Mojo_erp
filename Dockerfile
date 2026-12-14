@@ -5,6 +5,12 @@ RUN npm install
 
 FROM node:22-alpine AS builder
 WORKDIR /app
+ARG JITSI_DOMAIN
+ARG JITSI_APP_ID
+ARG JITSI_APP_SECRET
+ENV JITSI_DOMAIN=$JITSI_DOMAIN
+ENV JITSI_APP_ID=$JITSI_APP_ID
+ENV JITSI_APP_SECRET=$JITSI_APP_SECRET
 COPY --from=dependencies /app/node_modules ./node_modules
 COPY . .
 RUN npm run build

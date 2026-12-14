@@ -60,23 +60,27 @@ export function AppShell({ user, children }: { user: AuthUser; children: React.R
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/v1/exchange-rates/latest")
-      .then(async (response) => {
+    async function refreshLatestRate() {
+      try {
+        const response = await fetch("/api/v1/exchange-rates/latest");
         if (!response.ok) throw new Error("Unable to load the latest exchange rate.");
-        return response.json() as Promise<{ rate: string | null; rateDate: string | null }>;
-      })
-      .then((data) => {
+        const data = await response.json() as { rate: string | null; rateDate: string | null };
         if (!cancelled) {
           setLatestRate(data.rate);
           setLatestRateDate(data.rateDate);
+          setRateUnavailable(false);
         }
-      })
-      .catch((error: unknown) => {
+      } catch (error: unknown) {
         console.error("Unable to load the latest exchange rate.", error);
         if (!cancelled) setRateUnavailable(true);
-      });
+      }
+    }
+    void refreshLatestRate();
+    const handleExchangeRateUpdated = () => void refreshLatestRate();
+    window.addEventListener("finance-exchange-rate-updated", handleExchangeRateUpdated);
     return () => {
       cancelled = true;
+      window.removeEventListener("finance-exchange-rate-updated", handleExchangeRateUpdated);
     };
   }, []);
   const rateDateLabel = latestRateDate

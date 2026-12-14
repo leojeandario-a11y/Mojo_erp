@@ -96,7 +96,7 @@ export async function POST(request: Request) {
   if (!actor) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   if (
     !hasPermission(actor, "collaboration.meeting.schedule")
-    || (!isCollaborationDirector(actor.roles) && !actor.roles.includes("dg"))
+    || (!isCollaborationDirector(actor.roles) && !actor.roles.includes("dg") && !actor.roles.includes("super_admin"))
   ) {
     return NextResponse.json({ error: "Only directors may schedule meetings." }, { status: 403 });
   }
