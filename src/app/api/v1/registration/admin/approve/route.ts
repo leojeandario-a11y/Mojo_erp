@@ -25,20 +25,30 @@ export async function POST(request: Request) {
         password_hash: string;
         badge_id: string;
         otp_verified_at: Date | null;
+        auto_role_code: string | null;
+        badge_is_active: boolean;
+        badge_user_id: string | null;
       }>(
-        `SELECT r.id, r.full_name, r.email::text, r.department_id, r.password_hash, r.badge_id, r.otp_verified_at
+        `SELECT r.id, r.full_name, r.email::text, r.department_id, r.password_hash, r.badge_id,
+                r.otp_verified_at, r.auto_role_code, b.is_active AS badge_is_active, b.user_id AS badge_user_id
          FROM account_registration_requests r
+         JOIN authorized_badges b ON b.id = r.badge_id
          WHERE r.id = $1 AND r.status = 'pending_approval'
          FOR UPDATE`,
         [parsed.data.requestId],
       )).rows[0];
       if (!registration || !registration.otp_verified_at) throw new Error("Registration request unavailable.");
+      if (!registration.badge_is_active) throw new Error("This badge is inactive.");
+      if (registration.badge_user_id) throw new Error("This badge is already linked to a user account.");
+      const effectiveRoleCodes = registration.auto_role_code
+        ? [registration.auto_role_code]
+        : parsed.data.roleCodes;
       const roles = await client.query<{ id: string; code: string }>(
         "SELECT id, code FROM roles WHERE code = ANY($1::text[])",
-        [parsed.data.roleCodes],
+        [effectiveRoleCodes],
       );
-      if (roles.rowCount !== new Set(parsed.data.roleCodes).size) throw new Error("One or more roles are unavailable.");
-      if (parsed.data.roleCodes.includes("super_admin") && !actor.permissions.includes("*")) {
+      if (roles.rowCount !== new Set(effectiveRoleCodes).size) throw new Error("One or more roles are unavailable.");
+      if (effectiveRoleCodes.includes("super_admin") && !actor.permissions.includes("*")) {
         throw new Error("Only a Super Administrator can grant that role.");
       }
 
@@ -68,7 +78,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true }, { status: 201 });
   } catch (error) {
     console.error("Unable to approve account registration.", error);
-    if (error instanceof Error && /Registration request unavailable|roles are unavailable/i.test(error.message)) {
+    if (error instanceof Error && /Registration request unavailable|roles are unavailable|badge is inactive|badge is already linked/i.test(error.message)) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
     if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {

@@ -9,7 +9,7 @@ INSERT INTO departments(code,name,color) VALUES
  ('DAF','Direction Administrative et Financière','#2E7D6B'),
  ('DRH','Direction des Ressources Humaines','#8A5A9E'),
  ('AFF','Direction des Affaires','#B26A2B'),
- ('MKT','Direction Marketing','#C2456B'),
+ ('MKT','Direction Marketing & de la Communication','#C2456B'),
  ('OPS','Direction des Opérations','#4A6FA5');
 
 INSERT INTO stock_locations(name,is_default) VALUES ('MOJO Store - Principal', true);

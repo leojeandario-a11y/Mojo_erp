@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { Html5Qrcode } from "html5-qrcode";
 import { BrandLogo } from "@/components/brand-logo";
 
 interface Department { id: string; name: string }
@@ -13,6 +14,12 @@ export function RegistrationScreen() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
+  const [scanMode, setScanMode] = useState(false);
+  const [scannerActive, setScannerActive] = useState(false);
+  const [qrPayload, setQrPayload] = useState("");
+  const [scannedBadgeId, setScannedBadgeId] = useState("");
+  const [scannedDepartmentId, setScannedDepartmentId] = useState("");
+  const scannerRef = useRef<Html5Qrcode | null>(null);
 
   useEffect(() => {
     void fetch("/api/v1/registration/departments")
@@ -20,6 +27,67 @@ export function RegistrationScreen() {
       .then((data) => setDepartments(data.departments ?? []))
       .catch(() => setError("Impossible de charger les directions."));
   }, []);
+
+  useEffect(() => () => {
+    if (scannerRef.current?.isScanning) void scannerRef.current.stop().catch(() => undefined);
+  }, []);
+
+  async function stopScanner() {
+    if (scannerRef.current?.isScanning) {
+      await scannerRef.current.stop().catch(() => undefined);
+    }
+    setScannerActive(false);
+  }
+
+  async function startScanner() {
+    setError("");
+    setNotice("");
+    setQrPayload("");
+    setScannedBadgeId("");
+    setScannedDepartmentId("");
+    try {
+      const scanner = scannerRef.current ?? new Html5Qrcode("badge-qr-reader");
+      scannerRef.current = scanner;
+      setScannerActive(true);
+      await scanner.start(
+        { facingMode: "environment" },
+        { fps: 10, qrbox: { width: 240, height: 240 } },
+        async (decodedText) => {
+          await stopScanner();
+          try {
+            const response = await fetch("/api/v1/registration/qr", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ payload: decodedText }),
+            });
+            const data = await response.json() as {
+              ok?: boolean;
+              badgeId?: string;
+              departmentId?: string;
+              departmentName?: string;
+              roleCode?: string | null;
+              legacy?: boolean;
+              error?: string;
+            };
+            if (!response.ok) throw new Error(data.error ?? "Carte QR invalide.");
+            if (!data.badgeId || !data.departmentId) throw new Error("Informations de carte incomplètes.");
+            setQrPayload(decodedText);
+            setScannedBadgeId(data.badgeId);
+            setScannedDepartmentId(data.departmentId);
+            setNotice(data.legacy
+              ? `Carte reconnue: ${data.departmentName}. Le nouveau format signé sera recommandé.`
+              : `Carte QR vérifiée: ${data.departmentName}.`);
+          } catch (cause) {
+            setError(cause instanceof Error ? cause.message : "Carte QR invalide.");
+          }
+        },
+        () => undefined,
+      );
+    } catch (cause) {
+      setScannerActive(false);
+      setError(cause instanceof Error ? cause.message : "Impossible d'activer la caméra.");
+    }
+  }
 
   async function requestRegistration(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -33,11 +101,13 @@ export function RegistrationScreen() {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          fullName: form.get("fullName"),
+            firstName: form.get("firstName"),
+            lastName: form.get("lastName"),
           email: enteredEmail,
           departmentId: form.get("departmentId"),
           badgeId: form.get("badgeId"),
           password: form.get("password"),
+          ...(qrPayload ? { qrPayload } : {}),
         }),
       });
       const data = await response.json() as { error?: string };
@@ -68,18 +138,47 @@ export function RegistrationScreen() {
           {!otpMode ? (
             <>
               <h2>Vos informations</h2>
+              <div className="registration-mode-switch" role="group" aria-label="Mode d'inscription">
+                <button type="button" className={!scanMode ? "button button-primary" : "button button-secondary"}
+                  onClick={() => { setScanMode(false); setQrPayload(""); setScannedBadgeId(""); setScannedDepartmentId(""); void stopScanner(); }}>
+                  Saisie manuelle
+                </button>
+                <button type="button" className={scanMode ? "button button-primary" : "button button-secondary"}
+                  onClick={() => setScanMode(true)}>
+                  Scanner ma carte
+                </button>
+              </div>
               <form className="login-form" onSubmit={requestRegistration}>
-                <label htmlFor="fullName">Nom complet</label>
-                <input id="fullName" name="fullName" required minLength={2} maxLength={160} autoComplete="name" />
+                {scanMode && (
+                  <div className="badge-qr-scanner">
+                    <div id="badge-qr-reader" className="badge-qr-reader" />
+                    <button type="button" className="button button-secondary"
+                      onClick={() => scannerActive ? void stopScanner() : void startScanner()}>
+                      {scannerActive ? "Arrêter la caméra" : "Activer la caméra"}
+                    </button>
+                    <small>Autorisez l&apos;accès caméra dans votre navigateur. Placez le QR au centre du cadre.</small>
+                  </div>
+                )}
+                <label htmlFor="firstName">Prénom</label>
+                <input id="firstName" name="firstName" required minLength={1} maxLength={80} autoComplete="given-name" />
+                <label htmlFor="lastName">Nom</label>
+                <input id="lastName" name="lastName" required minLength={1} maxLength={80} autoComplete="family-name" />
                 <label htmlFor="email">Email professionnel actif</label>
                 <input id="email" name="email" type="email" required maxLength={254} autoComplete="email" />
                 <label htmlFor="departmentId">Direction</label>
-                <select id="departmentId" name="departmentId" required defaultValue="">
+                <select id="departmentId" name="departmentId" required value={scannedDepartmentId}
+                  onChange={(event) => {
+                    if (!scannedDepartmentId) setScannedDepartmentId(event.target.value);
+                  }}>
                   <option value="" disabled>Sélectionner une direction</option>
                   {departments.map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}
                 </select>
                 <label htmlFor="badgeId">ID de carte</label>
-                <input id="badgeId" name="badgeId" required pattern="[A-Za-z]{3}-[A-Za-z]{3}-[0-9]{8}" placeholder="MJP-DMC-00981028" autoComplete="off" />
+                <input id="badgeId" name="badgeId" required minLength={3} maxLength={80}
+                  placeholder="MJP-DMC-00981028" autoComplete="off"
+                  value={scannedBadgeId}
+                  readOnly={Boolean(scannedBadgeId)}
+                  onChange={(event) => setScannedBadgeId(event.target.value)} />
                 <label htmlFor="password">Mot de passe</label>
                 <input id="password" name="password" type="password" required minLength={12} maxLength={128} autoComplete="new-password" />
                 <small>Le mot de passe doit contenir au moins 12 caractères.</small>

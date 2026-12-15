@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MoJo PIKtures — Badge & QR</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+  :root{
+    --ink:#0d1210;
+    --panel:#121815;
+    --panel-2:#171f1b;
+    --paper:#f4efe4;
+    --brass:#c9a24b;
+    --brass-soft:#8a7237;
+    --sprocket:#26312b;
+    --line:#3a453e;
+    --ok:#6fae7a;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:
+      radial-gradient(1200px 600px at 15% -10%, #1a231d 0%, transparent 60%),
+      radial-gradient(1000px 500px at 100% 0%, #171b13 0%, transparent 55%),
+      var(--ink);
+    color:var(--paper);
+    font-family: "Courier New", ui-monospace, SFMono-Regular, Menlo, monospace;
+    min-height:100vh;
+    padding:36px 18px 60px;
+  }
+  .wrap{max-width:1080px;margin:0 auto;}
+
+  .masthead{
+    display:flex; align-items:baseline; justify-content:space-between;
+    border-bottom:1px solid var(--line);
+    padding-bottom:14px; margin-bottom:34px;
+    flex-wrap:wrap; gap:10px;
+  }
+  .masthead .eyebrow{
+    font-size:11px; letter-spacing:.22em; text-transform:uppercase;
+    color:var(--brass); opacity:.85;
+  }
+  .masthead h1{
+    font-family: Georgia, "Times New Roman", serif;
+    font-size:15px; margin:0; font-weight:400; letter-spacing:.04em; color:var(--paper); opacity:.7;
+  }
+
+  .stage{
+    display:grid;
+    grid-template-columns: 1.15fr 1fr;
+    gap:34px;
+  }
+  @media (max-width: 860px){ .stage{grid-template-columns:1fr;} }
+
+  /* ---------- Badge (signature element) ---------- */
+  .badge-frame{
+    position:relative;
+    background:var(--sprocket);
+    border-radius:10px;
+    padding:22px 10px;
+  }
+  .badge-frame::before, .badge-frame::after{
+    content:"";
+    position:absolute; left:0; right:0; height:22px;
+    background-image: repeating-linear-gradient(90deg, var(--ink) 0 10px, transparent 10px 22px);
+    background-position:6px center;
+  }
+  .badge-frame::before{ top:0; border-radius:10px 10px 0 0;}
+  .badge-frame::after{ bottom:0; border-radius:0 0 10px 10px;}
+
+  .badge{
+    background:
+      linear-gradient(180deg, rgba(201,162,75,.06), transparent 30%),
+      var(--paper);
+    color:#171712;
+    border-radius:4px;
+    padding:30px 28px 26px;
+    position:relative;
+    box-shadow: 0 30px 60px -20px rgba(0,0,0,.7), inset 0 0 0 1px rgba(0,0,0,.06);
+  }
+  .badge-top{
+    display:flex; justify-content:space-between; align-items:flex-start;
+    border-bottom:2px solid #171712; padding-bottom:14px; margin-bottom:18px;
+  }
+  .badge-brand{ font-family: Georgia, "Times New Roman", serif; }
+  .badge-brand .name{
+    font-weight:700; font-size:26px; letter-spacing:.01em; line-height:1;
+  }
+  .badge-brand .tag{
+    font-family:"Courier New", monospace;
+    font-size:10px; letter-spacing:.24em; text-transform:uppercase;
+    color:var(--brass-soft); margin-top:6px;
+  }
+  .badge-stamp{
+    font-size:9px; letter-spacing:.14em; text-transform:uppercase;
+    border:1px solid #171712; border-radius:999px; padding:5px 10px;
+    white-space:nowrap;
+  }
+
+  .field-row{
+    display:grid; grid-template-columns: 128px 1fr;
+    gap:10px; padding:8px 0; border-bottom:1px dashed #c8c1ae;
+    font-size:13px;
+  }
+  .field-row:last-of-type{ border-bottom:none; }
+  .field-label{
+    font-size:10px; letter-spacing:.14em; text-transform:uppercase;
+    color:#6b6552; align-self:center;
+  }
+  .field-value{ font-weight:700; letter-spacing:.01em; }
+
+  .badge-bottom{
+    display:flex; justify-content:space-between; align-items:flex-end;
+    margin-top:20px; padding-top:14px; border-top:1px solid #171712;
+  }
+  .badge-foot-note{ font-size:9px; color:#6b6552; letter-spacing:.05em; max-width:60%; }
+  .badge-id{ font-size:10px; color:#6b6552; text-align:right; }
+
+  /* ---------- Editor panel ---------- */
+  .panel{
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:8px;
+    padding:24px;
+  }
+  .panel h2{
+    margin:0 0 4px; font-size:12px; letter-spacing:.18em; text-transform:uppercase;
+    color:var(--brass); font-weight:400;
+  }
+  .panel p.hint{
+    margin:0 0 20px; font-size:12px; color:#a9b3ac; line-height:1.5;
+  }
+
+  label{
+    display:block; font-size:10px; letter-spacing:.12em; text-transform:uppercase;
+    color:#8fa196; margin:16px 0 6px;
+  }
+  label:first-of-type{ margin-top:0; }
+  input, textarea{
+    width:100%; background:var(--panel-2); border:1px solid var(--line);
+    color:var(--paper); font-family:inherit; font-size:14px;
+    padding:10px 12px; border-radius:4px; outline:none;
+  }
+  input:focus, textarea:focus{ border-color:var(--brass); }
+
+  .qr-block{
+    display:flex; align-items:center; gap:18px;
+    margin-top:22px; padding-top:20px; border-top:1px solid var(--line);
+  }
+  #qrcode{
+    background:#fff; padding:10px; border-radius:6px; line-height:0;
+    flex:0 0 auto;
+  }
+  #qrcode img{ display:block; }
+  .qr-side{ flex:1; }
+  .qr-side p{ margin:0 0 12px; font-size:12px; color:#a9b3ac; line-height:1.5; }
+  button{
+    background:var(--brass); color:#171712; border:none; border-radius:4px;
+    padding:10px 16px; font-family:inherit; font-weight:700; font-size:12px;
+    letter-spacing:.06em; text-transform:uppercase; cursor:pointer;
+  }
+  button:hover{ background:#d8b563; }
+  button.ghost{
+    background:transparent; color:var(--paper); border:1px solid var(--line);
+  }
+  button.ghost:hover{ border-color:var(--brass); color:var(--brass); }
+  .btn-row{ display:flex; gap:10px; flex-wrap:wrap; }
+
+  footer{
+    max-width:1080px; margin:40px auto 0; padding-top:14px;
+    border-top:1px solid var(--line); font-size:11px; color:#5f6b63;
+    display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="masthead">
+    <div class="eyebrow">Badge d'identification — projet éditable</div>
+    <h1>Modifiez les champs ci-dessous — le badge et le QR code se mettent à jour instantanément.</h1>
+  </div>
+
+  <div class="stage">
+
+    <!-- Signature element: film-reel framed ID badge -->
+    <div class="badge-frame">
+      <div class="badge">
+        <div class="badge-top">
+          <div class="badge-brand">
+            <div class="name" id="prev-name">MoJo PIKtures</div>
+            <div class="tag">Fiche d'identification</div>
+          </div>
+          <div class="badge-stamp">Vérifié</div>
+        </div>
+
+        <div class="field-row">
+          <div class="field-label">NIF</div>
+          <div class="field-value" id="prev-nif">007-725-261-0</div>
+        </div>
+        <div class="field-row">
+          <div class="field-label">NINU</div>
+          <div class="field-value" id="prev-ninu">1344236380</div>
+        </div>
+        <div class="field-row">
+          <div class="field-label">Date de naissance</div>
+          <div class="field-value" id="prev-dob">28 Octobre 1998</div>
+        </div>
+        <div class="field-row">
+          <div class="field-label">Direction</div>
+          <div class="field-value" id="prev-dir">Direction du Marketing & de la Communication</div>
+        </div>
+
+        <div class="badge-bottom">
+          <div class="badge-foot-note">Ce document confirme l'identité de son détenteur au sein de l'organisation.</div>
+          <div class="badge-id" id="prev-stamp">MJP · 2026</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Editor -->
+    <div class="panel">
+      <h2>Champs modifiables</h2>
+      <p class="hint">Tout ce projet vous appartient : changez les valeurs, régénérez le QR, téléchargez-le en image.</p>
+
+      <label for="in-name">En-tête (nom de l'entreprise)</label>
+      <input id="in-name" type="text" value="MoJo PIKtures">
+
+      <label for="in-nif">NIF</label>
+      <input id="in-nif" type="text" value="007-725-261-0">
+
+      <label for="in-ninu">NINU</label>
+      <input id="in-ninu" type="text" value="1344236380">
+
+      <label for="in-dob">Date de naissance</label>
+      <input id="in-dob" type="text" value="28 Octobre 1998">
+
+      <label for="in-dir">Direction</label>
+      <textarea id="in-dir" rows="2">Direction du Marketing & de la Communication</textarea>
+
+      <div class="qr-block">
+        <div id="qrcode"></div>
+        <div class="qr-side">
+          <p>Le QR code encode les informations ci-dessus au format texte. Scannez pour vérifier l'aperçu.</p>
+          <div class="btn-row">
+            <button id="btn-download">Télécharger le QR</button>
+            <button class="ghost" id="btn-refresh">Régénérer</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <footer>
+    <span>MoJo PIKtures — fiche générée localement, aucune donnée envoyée en ligne.</span>
+    <span id="foot-date"></span>
+  </footer>
+</div>
+
+<script>
+  const els = {
+    name: document.getElementById('in-name'),
+    nif: document.getElementById('in-nif'),
+    ninu: document.getElementById('in-ninu'),
+    dob: document.getElementById('in-dob'),
+    dir: document.getElementById('in-dir'),
+  };
+  const prev = {
+    name: document.getElementById('prev-name'),
+    nif: document.getElementById('prev-nif'),
+    ninu: document.getElementById('prev-ninu'),
+    dob: document.getElementById('prev-dob'),
+    dir: document.getElementById('prev-dir'),
+  };
+
+  let qr = null;
+
+  function buildQRText(){
+    return [
+      els.name.value.trim(),
+      'NIF: ' + els.nif.value.trim(),
+      'NINU: ' + els.ninu.value.trim(),
+      'Date de naissance: ' + els.dob.value.trim(),
+      'Direction: ' + els.dir.value.trim()
+    ].join('\n');
+  }
+
+  function renderQR(){
+    document.getElementById('qrcode').innerHTML = '';
+    qr = new QRCode(document.getElementById('qrcode'), {
+      text: buildQRText(),
+      width: 168,
+      height: 168,
+      colorDark: '#171712',
+      colorLight: '#ffffff',
+      correctLevel: QRCode.CorrectLevel.M
+    });
+  }
+
+  function updatePreview(){
+    prev.name.textContent = els.name.value.trim() || 'MoJo PIKtures';
+    prev.nif.textContent = els.nif.value.trim();
+    prev.ninu.textContent = els.ninu.value.trim();
+    prev.dob.textContent = els.dob.value.trim();
+    prev.dir.textContent = els.dir.value.trim();
+    renderQR();
+  }
+
+  Object.values(els).forEach(el => el.addEventListener('input', updatePreview));
+  document.getElementById('btn-refresh').addEventListener('click', updatePreview);
+
+  document.getElementById('btn-download').addEventListener('click', () => {
+    const img = document.querySelector('#qrcode img');
+    const canvas = document.querySelector('#qrcode canvas');
+    const src = img ? img.src : (canvas ? canvas.toDataURL('image/png') : null);
+    if(!src) return;
+    const a = document.createElement('a');
+    a.href = src;
+    a.download = 'mojo-piktures-qr.png';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  });
+
+  document.getElementById('foot-date').textContent = new Date().toLocaleDateString('fr-FR', {year:'numeric', month:'long', day:'numeric'});
+
+  renderQR();
+</script>
+</body>
+</html>

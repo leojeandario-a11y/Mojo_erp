@@ -23,7 +23,7 @@ chaque progression significative.
    signée par la direction. Séparer systématiquement « implémenté », « testé » et
    « validé par Augustin ».
 
-## État récapitulatif (mis à jour le 2026-11-11)
+## État récapitulatif (mis à jour le 2026-12-15)
 
 | Lot | État du code | Validation / reprise |
 |---|---|---|
@@ -299,10 +299,151 @@ docker compose logs --tail=100 web prosody jicofo jvb
 - L’authentification OAuth Google reste séparée de Jitsi.
 - La fermeture de la salle locale doit être testée du côté organisateur et invité.
 
+## Inscription par carte QR — état au 2026-12-15
+
+### Projet QR existant
+
+- Le projet livré dans `Qr code infos/mojo-piktures-bdge inos perso.html` contient
+  un générateur HTML local utilisant `qrcodejs`.
+- Ce générateur produit actuellement un texte QR lisible avec l’en-tête entreprise,
+  le NIF, le NINU, la date de naissance et la direction.
+- Il ne chiffre pas les données et ne signe pas le QR.
+- Il ne contient pas encore le nom personnel, le prénom, l’adresse email ou le mot
+  de passe, qui restent volontairement saisis dans l’inscription ERP.
+
+### Format signé adopté
+
+- Option retenue lors de cette reprise : JSON signé numériquement, non chiffré.
+- Le format signé commence par `MOJO1.` puis contient le payload JSON encodé en
+  base64url et une signature HMAC-SHA-256 encodée en base64url.
+- Les champs prévus sont `version`, `type`, `badgeId`, `nif`, `ninu`, `birthDate`,
+  `directionCode` et `directionName`.
+- Cette option protège contre la modification du contenu après signature, mais ne
+  masque pas les données à une personne lisant directement le QR.
+- Pour masquer NIF/NINU/date de naissance, il faudra un format `encrypted_signed`
+  supplémentaire avec échange/stockage sécurisé des clés de chiffrement.
+
+### Clé de signature
+
+- La clé locale est configurée dans le fichier `.env` ignoré par Git sous la variable
+  `MOJO_BADGE_QR_SIGNING_KEY`.
+- Elle doit contenir exactement 64 caractères hexadécimaux, soit 32 octets.
+- Elle est fournie au conteneur ERP comme variable d’environnement.
+- Elle ne doit jamais être placée dans `INSTRUCTION.md`, le dépôt, une capture,
+  la commande de génération ou une conversation.
+- Toute rotation de clé invalide automatiquement les anciens QR; les remplacer ou
+  les resigner après rotation.
+
+### Génération locale d’un QR signé
+
+- Un outil serveur/hors navigateur existe dans
+  `scripts/sign-badge-qr.mjs`.
+- Exemple PowerShell de génération:
+
+```powershell
+$env:MOJO_BADGE_QR_SIGNING_KEY = '<clé hexadécimale conservée hors dépôt>'
+node scripts/sign-badge-qr.mjs `
+  badgeId=MJP-DMC-00981028 `
+  nif=007-725-261-0 `
+  ninu=1344236380 `
+  birthDate=1998-10-28 `
+  directionCode=MKT `
+  directionName="Direction du Marketing"
+```
+
+- La sortie est la chaîne commençant par `MOJO1.`.
+- Cette chaîne doit être encodée dans le générateur QR; elle ne doit pas être
+  remplacée par les anciennes lignes texte dans un nouveau badge signé.
+
+### Migration 042
+
+- Migration appliquée à la base locale `mojo_erp`.
+- `authorized_badges` reçoit maintenant `nif`, `ninu`, `birth_date`,
+  `direction_code`, `qr_key_version` et `qr_payload_hash`.
+- `account_registration_requests` reçoit `auto_role_code`, `qr_verified_at` et
+  `qr_payload_hash`.
+- Les champs QR historiques restent optionnels afin de conserver les cartes déjà
+  autorisées sans rupture.
+- Toute nouvelle autorisation doit idéalement renseigner `NIF`, `NINU`, date de
+  naissance et code direction dans Administration → Utilisateurs.
+
+### Scanner caméra
+
+- La page `/register` propose les modes `Saisie manuelle` et `Scanner ma carte`.
+- Le scanner utilise `html5-qrcode` avec la caméra arrière sur mobile ou la webcam
+  d’ordinateur.
+- Après lecture, l’application appelle `POST /api/v1/registration/qr`.
+- Le serveur vérifie la signature HMAC pour les QR `MOJO1`.
+- Les anciens QR texte lisibles restent acceptés seulement si leurs NIF/NINU
+  correspondent à une carte autorisée, active et enregistrée avec ces champs.
+- La route ne crée pas directement de compte à partir du QR.
+- L’utilisateur saisit toujours son nom complet, son email professionnel et son mot
+  de passe de 12 caractères minimum.
+- La direction est reprise automatiquement depuis la carte QR et verrouillée
+  dans le formulaire.
+- Le rôle directeur est déduit du code direction:
+  - `DG` -> `dg`;
+  - `DAF` -> `daf`;
+  - `DRH` -> `drh`;
+  - `AFF/AFFAIRES` -> `affaires`;
+  - `MKT/MARKETING` -> `marketing`;
+  - `OPS/OPERATIONS` -> `operations`;
+  - `STORE/STOCK_MANAGER` -> `stock_manager`.
+- Une direction inconnue ne donne aucun rôle automatique; un administrateur doit
+  choisir le rôle manuellement.
+
+### Approvisionnement et approbation
+
+- Une demande scannée reste soumise à l’OTP email puis à l’approbation du compte.
+- Le rôle automatique est enregistré dans `account_registration_requests`.
+- La page Administration → Utilisateurs affiche `Carte QR vérifiée` et applique
+  automatiquement le rôle associé au lieu de laisser l’approbateur remplacer ce rôle.
+- Une demande manuelle continue d’utiliser la liste normale de choix des rôles.
+- Une carte déjà liée ou déjà utilisée reste protégée par les contraintes existantes
+  des demandes d’inscription.
+
+### Vérifications réalisées
+
+- Migration 042 appliquée et enregistrée dans `schema_migrations`.
+- Clé HMAC locale configurée dans `.env`; sa présence seulement a été vérifiée
+  sans afficher sa valeur.
+- `npm run typecheck` réussi.
+- `npm test` réussi avec 59 tests, dont la stabilité et la détection de modification
+  d’un payload QR signé.
+- `docker compose config -q` réussi.
+- Conteneur ERP reconstruit; route `/register` HTTP 200.
+- Page `/register` vérifiée: modes manuel/scan présents, liste des directions chargée
+  et bouton d’ouverture caméra affiché.
+- Caméra ouverte dans le navigateur intégré et arrêtée après le contrôle.
+- Route `/api/v1/registration/qr` vérifiée contre une donnée invalide: HTTP 400.
+
+### Reste à valider avec les vraies cartes
+
+- Scanner réellement un nouveau QR signé depuis la webcam.
+- Vérifier que `badgeId`, direction et rôle correspondent à l’autorisation enregistrée.
+- Scanner réellement un ancien QR texte du générateur HTML pour confirmer la
+  compatibilité NIF/NINU.
+- Effectuer une inscription complète, OTP, approbation et première connexion.
+- Vérifier une carte inactive, une carte déjà liée, une carte modifiée après signature
+  et une signature avec une mauvaise clé.
+- Décider de remplacer le format signé par un format chiffré si NIF/NINU/date de
+  naissance doivent être illisibles dans le QR lui-même.
+
 ## Journal de progression
 
 | Date | Lot / étape | Progression et preuves | Vérifications / recette | Blocage et prochaine étape |
 |---|---|---|---|---|
+| 2026-12-15 | Administration — séparation des clics des actions badge | Les clics souris sont traités par le gestionnaire délégué uniquement pour `click.detail > 0`; les clics clavier/programme sont laissés aux gestionnaires React lorsque `click.detail === 0`, évitant deux requêtes sur une même activation. Les actions inconnues sont ignorées et l’état d’enregistrement bloque les doubles soumissions. | Typecheck, 65 tests et build Docker réussis; conteneur local redémarré. Dans la page authentifiée, activation d’une carte test via un clic DOM a produit un seul PATCH et mis l’état à jour. Suppression de `MJP-ACT-00000001` (carte de test non liée) via un clic DOM souris a répondu HTTP 200 et retiré la ligne de la liste. | Le navigateur partagé ne transmet pas les événements de pointeur depuis les outils de clic; la fenêtre Chrome de bureau ouverte est connectée au compte Marketing, sans accès à l’administration. Valider encore les clics souris physiques sur `/settings/users` avec une session Super Administrator. `MJP-ACT-00000001` est supprimée logiquement; le test a laissé `MJP-PDN-00000001` active. |
+| 2026-12-15 | Administration — formulaire Autoriser cette carte | Le formulaire pouvait sembler sans effet parce que les champs obligatoires dépendaient de la validation native du navigateur et le bouton ne fournissait pas toujours un message ERP visible. Le formulaire utilise maintenant `noValidate`, vérifie explicitement Nom complet, ID de carte et Direction, affiche une alerte claire pour les champs absents, puis envoie directement `POST /api/v1/registration/admin`. Le bouton utilise un gestionnaire direct `submitBadgeForm(formElement)` au lieu de dépendre uniquement du `submit/requestSubmit` natif. Après succès, le formulaire est réinitialisé, un message de succès est affiché et la liste est rechargée. | Typecheck réussi et 64 tests réussis. Épreuves API/UI: soumission incomplète -> alerte ERP sans requête; soumission complète -> HTTP 201; doublon actif -> HTTP 409; carte créée -> visible après `load()`. Le bouton direct a été testé avec JavaScript dans la page partagée avec création confirmée dans `authorized_badges`. Les cartes temporaires ont été supprimées et seules les cartes prévues restent. | Tester une dernière fois depuis le pointeur réel avec un nouveau badge non encore autorisé; vérifier immédiatement l’alerte d’erreur, le message de succès, la nouvelle ligne et les boutons Activer/Désactiver/Supprimer. |
+| 2026-12-15 | Administration — message et création visible des cartes | Le formulaire d’autorisation de carte bloquait parfois silencieusement une soumission HTML lorsque un champ requis était absent ou lorsque le clic dépendait du comportement natif du navigateur. Le formulaire utilise maintenant `noValidate`, vérifie explicitement le nom, l’ID de carte et la direction, affiche `Renseignez le nom, l’ID de carte et la direction avant d’autoriser la carte.` dans la zone d’alerte ERP, puis appelle directement `submitBadgeForm(formElement)`. Le bouton est de type `button` et la fonction lit les champs, envoie `POST /api/v1/registration/admin`, affiche succès ou erreur, réinitialise le formulaire uniquement après succès et recharge la liste des badges. | 64 tests ciblés réussis, typecheck réussi et rebuild réussi. Essais navigateur: une soumission incomplète affiche l’alerte explicitement; une soumission complète déclenche HTTP 201 ou HTTP 409 selon le doublon; la ligne créée apparaît après rechargement. Un test du clic via JavaScript a créé `MJP-JS-00000001` et confirmé son affichage dans la liste. Les cartes temporaires ont été supprimées de la base. | Vérifier une soumission réelle avec le pointeur sur le bouton et confirmer visuellement que le message succès, la nouvelle ligne et les boutons Activer/Désactiver/Supprimer apparaissent immédiatement. |
+| 2026-12-15 | Administration — autorisation et réautorisation des cartes | Les créations de cartes échouaient avec HTTP 409 même après suppression logique à cause de la contrainte PostgreSQL historique `authorized_badges_badge_id_key` et de l’index normalisé global. Les anciens uniques ont été remplacés par deux index partiels actifs: `uq_authorized_badges_badge_id_active` sur `badge_id` et `uq_authorized_badges_normalized_badge_id_active` sur la forme normalisée sans espaces/tirets/points. Une nouvelle carte crée une ligne active. Une carte déjà active retourne HTTP 409. Une carte supprimée sans compte lié peut être réactivée/réautorisée sur la même ligne. Une carte supprimée déjà liée à un utilisateur est refusée pour éviter de détourner un compte existant. | Migration `046_authorized_badge_reauthorization.sql` appliquée. Typecheck, 63 tests et `git diff --check` réussis. Essai API contrôlé: nouvelle carte MJP-TST-00000001 -> 201, deuxième création active -> 409, suppression -> 200, réautorisation du même ID -> 201 sur la même ligne. Les cartes temporaires ont été nettoyées; aucune donnée utilisateur réelle n’a été supprimée. | Continuer avec une vraie carte nouvelle depuis l’interface; si HTTP 409 apparaît, vérifier qu’une ligne active existe déjà ou qu’une ancienne ligne supprimée reste liée à un compte. La carte Rood Stanley reste inchangée et son compte approuvé reste actif. |
+| 2026-12-15 | Administration — suppression fonctionnelle des cartes | La suppression n’était pas réellement physique dans le bouton précédent. Elle est maintenant une suppression logique avec `deleted_at` dans `authorized_badges`, migration `045_badge_soft_delete.sql`. Le bouton Supprimer retire immédiatement la carte de l’interface, désactive son utilisation QR et conserve les données du compte déjà approuvé. Les scans légaciés ou signés ignorent désormais les cartes avec `deleted_at` ou `is_active=false`. La carte de test liée à Rood Stanley Augustin a été supprimée logiquement; son compte reste actif, en Direction Marketing & de la Communication avec le rôle `marketing`. | Typecheck réussi, 63 tests réussis. API DELETE testée sur une carte sans lien: HTTP 200. API DELETE testée sur une carte approuvée liée: HTTP 200 avec suppression logique. L’ancienne carte supprimée n’apparaît plus dans la liste, sa ligne conserve `deleted_at`, `user_id` et l’utilisateur approuvé reste actif. Vérification QR après suppression: HTTP 400 `This badge is not authorized or is inactive.` | Tester les actions via le bouton avec confirmation dans Chrome, puis tester la réutilisation volontaire d’un ancien numéro supprimé. Le système doit conserver la carte dans l’historique tout en refusant l’inscription avec son ID/QR. |
+| 2026-12-15 | Navigation — réduction du titre répétitif et notifications temps réel | Le libellé statique `nav-caption` répété immédiatement sous le logo a été retiré de [src/components/app-shell.tsx](/c:/Users/Ingénieur%20Augustin/Documents/MoJo%20ERP/src/components/app-shell.tsx). Le seul libellé `MoJoPIKtures` restant dans la zone de navigation est maintenant le bouton repliable des modules (`aria-expanded` sur les modules). Administration conserve son propre bouton repliable. Le menu notifications recharge les données toutes les 30 secondes, au retour de focus de la fenêtre et au retour de visibilité de l’onglet. Les compteurs proviennent directement de `unreadCount` retourné par l’API `/api/v1/notifications`. | Typecheck réussi, 63 tests réussis. DOM navigateur vérifié sur `/settings/users`: 0 `.nav-caption`, un bouton organisation `MoJoPIKtures ▾`, un bouton Administration distinct, compteur notification non lu `1` affiché. Les notifications restent propres à chaque utilisateur via RLS `notif_own` et ne créent plus de doublon administratif visuel dans la sidebar. | Vérifier les notifications push seulement si les VAPID sont configurés; le canal in-app fonctionne sans clé push. Tester sur deux sessions utilisateurs après création d’une approbation ou d’une inscription pour confirmer que seul l’utilisateur concerné reçoit son élément. |
+| 2026-12-15 | Responsive — cartes autorisées et nom Marketing/Communication | Les boutons « Désactiver la carte » et « Supprimer la carte » sont placés dans une zone `.badge-actions` dédiée, sans chevaucher l’identité ou l’état de la carte. À 480 px et moins, la liste devient flexible, les boutons passent sur deux colonnes pleine largeur, les colonnes Direction/Rôles du tableau Utilisateurs sont masquées pour préserver l’écran et les champs de carte restent empilés. Migration `044_marketing_communication_department_name.sql` applique officiellement le nom `Direction Marketing & de la Communication` à la direction code `MKT`; le seed initial utilise aussi ce libellé complet. | Build/Typecheck/tests réussis. Contrôle navigateur à 1192 px, 760 px et 390 px: aucun débordement document, aucune carte de badge dépassant sa largeur, quatre boutons présents dans les deux cartes testées. Migration 044 enregistrée. | Vérifier une fois sur téléphone réel avec orientation portrait/paysage, puis valider les actions de désactivation/suppression sur une carte sans compte lié. |
+| 2026-12-15 | Administration — cartes, approbation des inscriptions et notifications | Les cartes autorisées sont maintenant administrables depuis **Administration → Utilisateurs** avec activation, désactivation et suppression. La suppression est refusée si la carte est liée à un compte ou possède une demande otp_pending/pending_approval. Une demande déjà approuvée ne peut pas être supprimée via ce lien. La migration `043_registration_badge_admin_actions.sql` ajoute l’index unique normalisé des IDs de carte, empêche les variantes équivalentes avec/sans tirets/espaces/points de créer des doublons et étend les types de notification. Après la vérification OTP, `POST /api/v1/registration/verify` crée une notification `registration_pending` pour chaque Super Administrator actif avec lien `/settings/users`. | Migration 043 appliquée. 60 tests réussis et typecheck réussi. La demande réelle de Rood Stanley Augustin (`augustinroodstanley11@gmail.com`) a été vérifiée, affichée en attente, notifiée au Super Administrator puis approuvée depuis le navigateur. PostgreSQL confirme le compte actif, la direction `Direction Marketing`, le rôle `marketing`, l’état `approved`, la liaison `MJP-DMC-00981028 -> dfcb550b-e819-42a8-bb30-556b5e681cc9` et aucune demande active restante. L’index normalisé unique est vérifié dans `pg_indexes`. Les boutons Activer/Désactiver/Supprimer sont présents dans l’interface pour les cartes autorisées. | Tester les actions sur une carte sans compte ni demande, vérifier la suppression d’une carte erronée, le blocage d’une carte liée ou pending, puis modifier à chaud l’état actif et tenter une seconde inscription avec la même carte normalisée. Tester aussi la connexion réelle du nouvel utilisateur avec le rôle Marketing. |
+| 2026-12-15 | Inscription — normalisation Barcode ID et Prénom/Nom | Le message `The scanned badge does not match the entered badge ID.` était provoqué par une comparaison entre l’ID QR formaté avec tirets/points/espaces et l’ID saisi normalisé sans ponctuation. Les valeurs sont maintenant normalisées identiquement côté serveur: majuscules, suppression des espaces, tirets et points. `MJP-DMC-00981028`, `MJPDMC00981028` et `MJP DMC.00981028` représentent désormais la même carte. Le champ `Nom complet` a été remplacé par les champs séparés `Prénom` et `Nom`; l’inscription combine ces valeurs dans le nom utilisateur tout en conservant le champ API `fullName` ancien pour compatibilité. La vérification ne demande plus que le nom saisi corresponde à `authorized_badges.full_name`: seul l’ID, l’état actif et la direction doivent correspondre. | Le test automatique Barcode ID passe; 60 tests réussis; typecheck réussi; conteneur ERP reconstruit; `/register` vérifiée dans Chromium avec les champs Prénom/Nom visibles. Les anciens et nouveaux identifiants restent acceptés tant que la carte existe et est active. | Effectuer un scan réel puis saisir Prénom, Nom, email et mot de passe. Vérifier OTP, approbation, rôle automatiquement déduit et première connexion. |
+| 2026-12-15 | Inscriptions — autorisation de la carte QR MJP-DMC-00981028 | Le message `This badge is not authorized or is inactive.` provenait initialement de l’absence de toute ligne `authorized_badges` dans la base locale. La carte `MJP-DMC-00981028` a été enregistrée directement dans `mojo_erp` avec `is_active=true`, NIF `007-725-261-0`, NINU `1344236380`, date de naissance `1998-10-28`, code direction `MKT` et direction Marketing. | PostgreSQL vérifié: une carte active correspondante existe. Un payload signé `MOJO1` produit HTTP 200 avec ID de carte, direction Marketing et rôle automatique `marketing`. Le QR texte historique du fichier HTML a aussi produit HTTP 200 avec compatibilité legacy, NIF/NINU, date de naissance et direction. `/register` reste HTTP 200 et le scanner reste disponible. | Scanner réellement le QR imprimé/caméra pour vérifier le remplissage automatique. Ensuite effectuer OTP, approbation et première connexion avec les données personnelles saisies. |
+| 2026-12-15 | Inscriptions — QR de carte, caméra et rôle directeur automatique | La page `/register` permet maintenant une saisie manuelle ou le scan caméra d’une carte. Migration `042_badge_qr_registration.sql` appliquée pour stocker NIF, NINU, date de naissance, code direction, clé/version QR et rôle automatique. Endpoint public `POST /api/v1/registration/qr`, bibliothèque `html5-qrcode`, vérification HMAC-SHA-256 pour les payloads `MOJO1`, compatibilité texte lisible historique et script `scripts/sign-badge-qr.mjs` ajoutés. La direction est reprise automatiquement depuis le QR et le rôle directeur est déduit avant approbation. | 59 tests réussis, typecheck réussi, Compose configuré, conteneur ERP reconstruit et `/register` vérifiée dans Chromium. Clé locale configurée hors dépôt comme secret hexadécimal de 64 caractères; sa présence seulement est affichée dans les validations. Le scanner caméra s’ouvre et s’arrête correctement. Une donnée QR invalide retourne HTTP 400. | Faire la recette réelle avec un QR signé et un ancien QR texte du générateur HTML: lecture webcam, correspondance badge/carte, OTP email, approbation, rôle appliqué et première connexion. Décider ensuite si le format doit devenir chiffré pour masquer NIF/NINU/date de naissance. |
 | 2026-12-14 | Finance — rafraîchissement immédiat du taux dans le header | Le taux enregistré ou modifié en Finance n’était pas mis à jour dans l’AppShell après soumission; seul un rechargement complet affichait la nouvelle valeur. Un événement navigateur `finance-exchange-rate-updated` est ajouté après enregistrement, modification ou suppression, et `AppShell` recharge `/api/v1/exchange-rates/latest` à sa réception. | `npm run typecheck` réussi; `npm test` 58/58 inclut un test ciblé du rafraîchissement du header. Navigateur vérifié: le taux `140.00000000` enregistré au `2026-12-14` affiche `Dernier taux: 1 USD = 140,00 HTG · 14/12/2026` sans rechargement manuel. Application reconstruite et déployée sur le port 3000. | Aucun; la suite doit être reprise après les prochaines modifications du flux Finance. |
 | 2026-12-14 | Lot 18 / Jitsi — réunion intégrée lancée | Le compte Super Administrator a été reconnu comme DG dans la session, la réunion `Réunion vidéo MoJo - test local` a été créée via `POST /api/v1/collaboration/meetings` avec HTTP 201, puis ouverte dans `https://jitsi.localhost` depuis l’ERP sur le port 3000. Jitsi Meet s’affiche dans l’iframe de l’ERP, le participant MoJo est identifié comme modérateur et la salle utilise le badge JWT/modérateur du serveur. Le certificat local a été remplacé par un certificat mkcert approuvé par Windows. | `GET /api/v1/collaboration/meetings` retourne Jitsi configuré; le jeton JWT de salle a été chargé par l’endpoint sécurisé; l’interface Jitsi affiche les participants, les contrôles microphone/caméra et les droits modérateur; Jitsi a confirmé `conference.destroyed` lors de la fermeture. `npm run typecheck` et les 58 tests passent. | Un transfert audio/vidéo réel, un deuxième appareil, les autorisations caméra/micro du poste et la fermeture du côté invité restent à valider. |
 | 2026-12-14 | Lot 18 / Jitsi — déploiement Docker local complet | Docker Desktop, WSL2 et les dépendances Node sont opérationnels après mise à jour de Windows. Jitsi Meet stable-11509-2 tourne en Docker avec JWT sur `https://jitsi.localhost`, HTTPS hôte 443, HTTP hôte 80 et média UDP 10000. JVB expose en plus Colibri hôte `127.0.0.1:8081`. Les variables JITSI_DOMAIN, JITSI_APP_ID et JITSI_APP_SECRET sont maintenant transmises à la fois au build Docker et au runtime ERP. `docker-compose.yml` et `Dockerfile` ont été corrigés pour recevoir ces variables. Jitsi est stocké hors du dépôt sous `C:\jitsi-test`, `C:\jitsi-meet-cfg` et `C:\jitsi-certs`; un certificat mkcert remplace le certificat auto-signé initial. | Jitsi `/` et `/external_api.js` retournent HTTP 200; l’ERP `/api/health` retourne HTTP 200; les quatre conteneurs Jitsi sont actifs; Prosody/Jicofo/JVB se connectent aux services internes. JWT de salle vérifié côté serveur et interface intégrée chargée dans Chromium. | Les 58 tests automatisés ne remplacent pas une recette caméra/micro/audio externe. Restent à valider: deuxième participant, pare-feu/NAT réel, UDP 10000 depuis un autre appareil, DNS/publication TLS et comportement redémarrage/reprise. |

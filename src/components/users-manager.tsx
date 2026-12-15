@@ -25,6 +25,8 @@ interface RegistrationRequest {
   status: string;
   department: string;
   badge_id: string;
+  auto_role_code: string | null;
+  qr_verified_at: string | null;
 }
 interface AuthorizedBadge {
   id: string;
@@ -33,6 +35,10 @@ interface AuthorizedBadge {
   job_title: string | null;
   department: string;
   is_active: boolean;
+  nif: string | null;
+  ninu: string | null;
+  birth_date: string | null;
+  direction_code: string | null;
 }
 
 export function UsersManager({ locale }: { locale: Locale }) {
@@ -94,6 +100,55 @@ export function UsersManager({ locale }: { locale: Locale }) {
       setLoading(false);
     });
   }, [load, locale]);
+
+  useEffect(() => {
+    async function handleNativeBadgeAction(event: MouseEvent) {
+      if (event.detail === 0) return;
+      const target = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-badge-action]") : null;
+      if (!target) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const badgeId = target.dataset.badgeId;
+      const action = target.dataset.badgeAction;
+      if (!badgeId || (action !== "toggle" && action !== "delete")) return;
+      const badge = authorizedBadges.find((item) => item.id === badgeId);
+      if (!badge) return;
+      if (savingBadgeId) return;
+      if (action === "delete" && !window.confirm(text("confirmDeleteBadge"))) return;
+      setError("");
+      setNotice("");
+      setSavingBadgeId(badgeId);
+      try {
+        if (action === "delete") {
+          const response = await fetch(`/api/v1/registration/admin/badges/${badgeId}`, { method: "DELETE" });
+          const data = await response.json() as { error?: string };
+          if (!response.ok) throw new Error(data.error ?? text("requestFailed"));
+          setAuthorizedBadges((current) => current.filter((item) => item.id !== badgeId));
+          setNotice(text("badgeDeleted"));
+          await load();
+        } else {
+          const response = await fetch(`/api/v1/registration/admin/badges/${badgeId}`, {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ isActive: !badge.is_active }),
+          });
+          const data = await response.json() as { error?: string };
+          if (!response.ok) throw new Error(data.error ?? text("requestFailed"));
+          setAuthorizedBadges((current) => current.map((item) =>
+            item.id === badgeId ? { ...item, is_active: !item.is_active } : item,
+          ));
+          setNotice(text(badge.is_active ? "badgeDeactivated" : "badgeActivated"));
+          await load();
+        }
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : text("requestFailed"));
+      } finally {
+        setSavingBadgeId("");
+      }
+    }
+    document.addEventListener("click", handleNativeBadgeAction, true);
+    return () => document.removeEventListener("click", handleNativeBadgeAction, true);
+  }, [authorizedBadges, load, savingBadgeId, text]);
 
   async function createUser(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -220,14 +275,19 @@ export function UsersManager({ locale }: { locale: Locale }) {
     }
   }
 
-  async function addBadge(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function submitBadgeForm(formElement: HTMLFormElement) {
     setError("");
     setNotice("");
+    const form = new FormData(formElement);
+    const fullName = String(form.get("badgeFullName") ?? "").trim();
+    const badgeId = String(form.get("badgeId") ?? "").trim();
+    const departmentId = String(form.get("badgeDepartmentId") ?? "").trim();
+    if (!fullName || !badgeId || !departmentId) {
+      setError("Renseignez le nom, l’ID de carte et la direction avant d’autoriser la carte.");
+      return;
+    }
     setRegisteringBadge(true);
-    const formElement = event.currentTarget;
     try {
-      const form = new FormData(formElement);
       const response = await fetch("/api/v1/registration/admin", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -236,6 +296,10 @@ export function UsersManager({ locale }: { locale: Locale }) {
           fullName: form.get("badgeFullName"),
           jobTitle: form.get("jobTitle") || null,
           departmentId: form.get("badgeDepartmentId"),
+          nif: form.get("badgeNif") || null,
+          ninu: form.get("badgeNinu") || null,
+          birthDate: form.get("badgeBirthDate") || null,
+          directionCode: form.get("badgeDirectionCode") || null,
         }),
       });
       const data = await response.json() as { error?: string };
@@ -250,7 +314,33 @@ export function UsersManager({ locale }: { locale: Locale }) {
     }
   }
 
+  async function addBadge(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await submitBadgeForm(event.currentTarget);
+  }
+
+  async function deleteBadge(badge: AuthorizedBadge) {
+    if (savingBadgeId) return;
+    if (!window.confirm(text("confirmDeleteBadge"))) return;
+    setError("");
+    setNotice("");
+    setSavingBadgeId(badge.id);
+    try {
+      const response = await fetch(`/api/v1/registration/admin/badges/${badge.id}`, { method: "DELETE" });
+      const data = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(data.error ?? text("requestFailed"));
+      setNotice(text("badgeDeleted"));
+      setAuthorizedBadges((current) => current.filter((item) => item.id !== badge.id));
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : text("requestFailed"));
+    } finally {
+      setSavingBadgeId("");
+    }
+  }
+
   async function toggleBadge(badge: AuthorizedBadge) {
+    if (savingBadgeId) return;
     setError("");
     setNotice("");
     setSavingBadgeId(badge.id);
@@ -263,6 +353,9 @@ export function UsersManager({ locale }: { locale: Locale }) {
       const data = await response.json() as { error?: string };
       if (!response.ok) throw new Error(data.error ?? text("requestFailed"));
       setNotice(text(badge.is_active ? "badgeDeactivated" : "badgeActivated"));
+      setAuthorizedBadges((current) => current.map((item) =>
+        item.id === badge.id ? { ...item, is_active: !item.is_active } : item,
+      ));
       await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : text("requestFailed"));
@@ -443,14 +536,18 @@ export function UsersManager({ locale }: { locale: Locale }) {
             <div className="pending-registration" key={item.id}>
               <strong>{item.full_name}</strong>
               <small>{item.email} · {item.department} · {item.badge_id}</small>
-              <select aria-label={text("roleToAssign")} disabled={isMutationBusy} value={registrationRoleById[item.id] ?? ""}
-                onChange={(event) => setRegistrationRoleById((current) => ({ ...current, [item.id]: event.target.value }))}>
-                <option value="">{text("selectRole")}</option>
-                {roles.map((role) => <option key={role.code} value={role.code}>{role.name}</option>)}
-              </select>
+              {item.auto_role_code ? (
+                <small>{text("qrVerifiedBadge")} · {roles.find((role) => role.code === item.auto_role_code)?.name ?? item.auto_role_code}</small>
+              ) : (
+                <select aria-label={text("roleToAssign")} disabled={isMutationBusy} value={registrationRoleById[item.id] ?? ""}
+                  onChange={(event) => setRegistrationRoleById((current) => ({ ...current, [item.id]: event.target.value }))}>
+                  <option value="">{text("selectRole")}</option>
+                  {roles.map((role) => <option key={role.code} value={role.code}>{role.name}</option>)}
+                </select>
+              )}
               <button type="button" className="button button-secondary"
-                disabled={!registrationRoleById[item.id] || isMutationBusy}
-                onClick={() => void approveRegistration(item.id, registrationRoleById[item.id] ?? "")}>
+                disabled={(!item.auto_role_code && !registrationRoleById[item.id]) || isMutationBusy}
+                onClick={() => void approveRegistration(item.id, item.auto_role_code ?? registrationRoleById[item.id] ?? "")}>
                 {approvingRegistrationId === item.id ? text("saving") : text("approve")}
               </button>
             </div>
@@ -465,28 +562,56 @@ export function UsersManager({ locale }: { locale: Locale }) {
               <article className="badge-row" key={badge.id}>
                 <div>
                   <strong>{badge.badge_id}</strong>
-                  <small>{badge.full_name} · {badge.department}{badge.job_title ? ` · ${badge.job_title}` : ""}</small>
+                  <small>{badge.full_name} · {badge.department}{badge.job_title ? ` · ${badge.job_title}` : ""}{badge.nif || badge.ninu ? ` · QR ${badge.nif ?? "-"} / ${badge.ninu ?? "-"}` : ""}</small>
                 </div>
                 <span className={`status-pill ${badge.is_active ? "status-active" : "status-inactive"}`}>
                   {badge.is_active ? text("active") : text("inactive")}
                 </span>
-                <button type="button" className="table-action" disabled={isMutationBusy}
-                  onClick={() => void toggleBadge(badge)}>
-                  {savingBadgeId === badge.id ? text("saving") : text(badge.is_active ? "deactivateBadge" : "activateBadge")}
-                </button>
+                <div className="badge-actions">
+                  <button type="button" className="table-action" disabled={savingBadgeId === badge.id}
+                    data-badge-action="toggle" data-badge-id={badge.id}
+                    onClick={(event) => {
+                      if (event.detail !== 0) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      void toggleBadge(badge);
+                    }}>
+                    {savingBadgeId === badge.id ? text("saving") : text(badge.is_active ? "deactivateBadge" : "activateBadge")}
+                  </button>
+                  <button type="button" className="table-action table-action-danger" disabled={savingBadgeId === badge.id}
+                    data-badge-action="delete" data-badge-id={badge.id}
+                    onClick={(event) => {
+                      if (event.detail !== 0) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      void deleteBadge(badge);
+                    }}>
+                    {savingBadgeId === badge.id ? text("saving") : text("deleteBadge")}
+                  </button>
+                </div>
               </article>
             ))}
             {!authorizedBadges.length && <p className="muted">{text("noAuthorizedBadges")}</p>}
           </div>
-          <form className="stack-form badge-create-form" onSubmit={addBadge}>
+          <form className="stack-form badge-create-form" noValidate onSubmit={addBadge}>
             <div className="badge-form-heading"><strong>{text("authorizeBadge")}</strong><span>{text("authorizedBadges")}</span></div>
             <div className="badge-form-fields">
               <label>{text("fullName")}<input name="badgeFullName" required minLength={2} maxLength={160} /></label>
-              <label>{text("badgeId")}<input name="badgeId" required pattern="[A-Za-z]{3}-[A-Za-z]{3}-[0-9]{8}" placeholder="MJP-DMC-00981028" /></label>
+              <label>{text("badgeId")}<input name="badgeId" required minLength={3} maxLength={80} placeholder="MJP-DMC-00981028" /></label>
               <label>{text("jobTitle")}<input name="jobTitle" maxLength={160} /></label>
               <label>{text("department")}<select name="badgeDepartmentId" required defaultValue=""><option value="" disabled>{text("selectDepartment")}</option>{departments.filter((department) => department.is_active).map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}</select></label>
+              <label>NIF<input name="badgeNif" maxLength={40} placeholder="007-725-261-0" /></label>
+              <label>NINU<input name="badgeNinu" maxLength={40} placeholder="1344236380" /></label>
+              <label>Date de naissance<input name="badgeBirthDate" type="date" /></label>
+              <label>Code direction<input name="badgeDirectionCode" maxLength={30} placeholder="MKT" /></label>
             </div>
-            <button className="button button-primary" type="submit" disabled={isMutationBusy || loading}>{registeringBadge ? text("saving") : text("authorizeBadge")}</button>
+            <button className="button button-primary" type="button" disabled={isMutationBusy || loading}
+              onClick={(event) => {
+                const formElement = event.currentTarget.closest("form");
+                if (formElement instanceof HTMLFormElement) void submitBadgeForm(formElement);
+              }}>
+              {registeringBadge ? text("saving") : text("authorizeBadge")}
+            </button>
           </form>
           </div>
         </section>

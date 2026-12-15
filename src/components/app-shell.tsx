@@ -127,7 +127,6 @@ export function AppShell({ user, children }: { user: AuthUser; children: React.R
       <aside className="sidebar">
         <BrandLogo variant="dark" />
         <div className="sidebar-scroll">
-          <div className="nav-caption">{text.organization}</div>
           <div className="nav-section">
             <button type="button" className="nav-section-toggle" aria-expanded={modulesExpanded} onClick={() => setModulesExpanded((value) => !value)}>
               <span>{text.organization}</span>
