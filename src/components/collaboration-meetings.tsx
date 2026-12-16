@@ -105,7 +105,7 @@ export function CollaborationMeetings({
           startsAt: new Date(startsAt).toISOString(),
           endsAt: new Date(endsAt).toISOString(),
           attendeeIds: selectedUsers,
-          ...(!googleCalendarConfigured ? { meetUrl } : {}),
+          ...(!googleCalendarConfigured && !jitsiConfigured ? { meetUrl } : {}),
         }),
       });
       const result = await response.json() as { error?: string };

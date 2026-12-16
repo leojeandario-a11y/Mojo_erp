@@ -31,6 +31,11 @@ test("directors can schedule a meeting with no invitees besides the organizer", 
   assert.match(translations, /meetingScheduled:\s*"Meeting scheduled\."/);
 });
 
+test("Jitsi meetings omit the optional manual Meet URL when it is not shown", () => {
+  assert.match(meetingsComponent, /!googleCalendarConfigured && !jitsiConfigured && \(/);
+  assert.match(meetingsComponent, /\.\.\.\(!googleCalendarConfigured && !jitsiConfigured \? \{ meetUrl \} : \{\}\)/);
+});
+
 test("embedded Jitsi rooms require an active meeting invitation and issue uncached room tokens", () => {
   assert.match(roomRoute, /meeting\.created_by = \$2 OR invitation\.user_id = \$2/);
   assert.match(roomRoute, /invitee_response === "declined"/);
