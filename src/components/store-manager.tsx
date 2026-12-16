@@ -5,6 +5,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import type { Locale } from "@/lib/auth";
 import { hasEntityPermission } from "@/lib/permissions";
 import { DocumentHeader } from "@/components/document-header";
+import { privateUploadsEnabled, uploadPrivateFile } from "@/lib/private-blob-upload";
 
 type StoreProduct = {
   id: string;
@@ -551,8 +552,15 @@ export function StoreManager({ locale, user }: { locale: Locale; user: { id: str
         });
       const image = values.get("image");
       if (image instanceof File && image.size) {
-        const formData = new FormData(); formData.set("file", image);
-        await requestJson(`/api/v1/store/products/${saved.id}/image`, { method: "POST", body: formData });
+        if (await privateUploadsEnabled()) {
+          const uploaded = await uploadPrivateFile(image, "store-product-image", saved.id);
+          await requestJson(`/api/v1/store/products/${saved.id}/image`, {
+            method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(uploaded),
+          });
+        } else {
+          const formData = new FormData(); formData.set("file", image);
+          await requestJson(`/api/v1/store/products/${saved.id}/image`, { method: "POST", body: formData });
+        }
       }
       setEditingProduct(null); setBarcode(""); form.reset(); setNotice(text("saved")); await load();
     } catch (cause) {

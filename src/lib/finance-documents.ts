@@ -4,6 +4,13 @@ import { File as BufferFile } from "node:buffer";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
+import {
+  belongsToPrivateUpload,
+  deletePrivateBlob,
+  isPrivateBlobStoragePath,
+  readPrivateBlob,
+  type PrivateUploadPurpose,
+} from "@/lib/private-blob-storage";
 
 export const MAX_FINANCE_DOCUMENT_SIZE = 10 * 1024 * 1024;
 
@@ -40,45 +47,68 @@ function safeOriginalName(name: string) {
   return safeName || "supporting-document";
 }
 
-export async function storeFinanceDocument(file: File) {
-  if (file.size < 1 || file.size > MAX_FINANCE_DOCUMENT_SIZE) {
+function validateFinanceDocument(fileName: string, mimeType: string, bytes: Buffer) {
+  if (bytes.byteLength < 1 || bytes.byteLength > MAX_FINANCE_DOCUMENT_SIZE) {
     throw new FinanceDocumentError("Supporting documents must be between 1 byte and 10 MB.", 413);
   }
 
-  const fileName = safeOriginalName(file.name);
-  const extension = path.extname(fileName).toLowerCase() as keyof typeof supportedTypes;
+  const safeName = safeOriginalName(fileName);
+  const extension = path.extname(safeName).toLowerCase() as keyof typeof supportedTypes;
   const type = supportedTypes[extension];
-  if (!type || file.type !== type.mimeType) {
+  if (!type || mimeType !== type.mimeType) {
     throw new FinanceDocumentError("Only PDF, JPEG, and PNG supporting documents are accepted.", 415);
   }
-
-  const bytes = Buffer.from(await file.arrayBuffer());
   if (!type.signature(bytes)) {
     throw new FinanceDocumentError("The uploaded file content does not match its file type.", 415);
   }
 
-  const storageKey = `${randomUUID()}${extension}`;
-  const root = documentRoot();
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  await writeFile(path.join(root, storageKey), bytes, { flag: "wx", mode: 0o600 });
-
   return {
-    storageKey,
-    fileName,
+    fileName: safeName,
     mimeType: type.mimeType,
     sizeBytes: bytes.byteLength,
     sha256: createHash("sha256").update(bytes).digest("hex"),
   };
 }
 
+export async function storeFinanceDocument(file: File) {
+  const bytes = Buffer.from(await file.arrayBuffer());
+  const metadata = validateFinanceDocument(file.name, file.type, bytes);
+  const storageKey = `${randomUUID()}${path.extname(metadata.fileName).toLowerCase()}`;
+  const root = documentRoot();
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  await writeFile(path.join(root, storageKey), bytes, { flag: "wx", mode: 0o600 });
+
+  return { storageKey, ...metadata };
+}
+
 export function isSafeFinanceDocumentKey(storageKey: string) {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(pdf|jpg|jpeg|png)$/i.test(storageKey);
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(pdf|jpg|jpeg|png)$/i.test(storageKey)
+    || /^private\/(?:finance-transaction|hr-employee|fund-withdrawal)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:pdf|jpg|jpeg|png)$/i.test(storageKey);
+}
+
+export async function inspectPrivateFinanceDocument(
+  storageKey: string,
+  fileName: string,
+  mimeType: string,
+  sizeBytes: number,
+  userId: string,
+  purpose: Exclude<PrivateUploadPurpose, "store-product-image">,
+) {
+  if (!belongsToPrivateUpload(storageKey, purpose, userId)) {
+    throw new FinanceDocumentError("Invalid private document path.", 400);
+  }
+  const bytes = await readPrivateBlob(storageKey);
+  if (bytes.byteLength !== sizeBytes) {
+    throw new FinanceDocumentError("The uploaded document size does not match.", 400);
+  }
+  return { storageKey, ...validateFinanceDocument(fileName, mimeType, bytes) };
 }
 
 export async function readFinanceDocument(storageKey: string) {
   if (!isSafeFinanceDocumentKey(storageKey)) {
     throw new FinanceDocumentError("Document not found.", 404);
   }
+  if (isPrivateBlobStoragePath(storageKey)) return readPrivateBlob(storageKey);
   try {
     return await readFile(path.join(documentRoot(), storageKey));
   } catch (error) {
@@ -91,5 +121,9 @@ export async function readFinanceDocument(storageKey: string) {
 
 export async function removeFinanceDocument(storageKey: string) {
   if (!isSafeFinanceDocumentKey(storageKey)) return;
+  if (isPrivateBlobStoragePath(storageKey)) {
+    await deletePrivateBlob(storageKey);
+    return;
+  }
   await rm(path.join(documentRoot(), storageKey), { force: true });
 }

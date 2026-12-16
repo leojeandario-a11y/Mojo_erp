@@ -14,10 +14,13 @@ import {
 } from "@/lib/emergency-fund";
 import {
   FinanceDocumentError,
+  inspectPrivateFinanceDocument,
   isUploadedFile,
+  MAX_FINANCE_DOCUMENT_SIZE,
   removeFinanceDocument,
   storeFinanceDocument,
 } from "@/lib/finance-documents";
+import { belongsToPrivateUpload } from "@/lib/private-blob-storage";
 import { schedulePushDeliveryAfterResponse } from "@/lib/web-push";
 
 const withdrawalSchema = z.object({
@@ -26,6 +29,20 @@ const withdrawalSchema = z.object({
   reason: z.string().trim().min(3).max(500),
   date: z.iso.date(),
 });
+
+const privateDocumentSchema = z.object({
+  storagePath: z.string().max(512),
+  fileName: z.string().min(1).max(255),
+  contentType: z.string().min(1).max(100),
+  sizeBytes: z.number().int().positive().max(MAX_FINANCE_DOCUMENT_SIZE),
+}).strict();
+
+const privateDocumentsSchema = z.array(privateDocumentSchema).min(1).max(5).superRefine((documents, context) => {
+  if (new Set(documents.map((document) => document.storagePath)).size !== documents.length) {
+    context.addIssue({ code: "custom", message: "Duplicate supporting document." });
+  }
+});
+const privateWithdrawalSchema = withdrawalSchema.extend({ documents: privateDocumentsSchema }).strict();
 
 export async function GET(request: Request) {
   const actor = await getSession(request.headers);
@@ -114,24 +131,40 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const actor = await getSession(request.headers);
   if (!actor) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+  const actorId = actor.id;
   const storedKeys: string[] = [];
 
   try {
-    const formData = await request.formData();
-    const parsed = withdrawalSchema.safeParse({
-      amount: formData.get("amount"),
-      currency: formData.get("currency"),
-      reason: formData.get("reason"),
-      date: formData.get("date"),
-    });
-    if (!parsed.success) throw new FinanceDocumentError("Invalid withdrawal request details.", 400);
-    const submittedFiles = formData.getAll("documents");
-    if (submittedFiles.some((file) => !isUploadedFile(file))) {
-      throw new FinanceDocumentError("Invalid supporting document.", 400);
+    const privateUpload = request.headers.get("content-type")?.includes("application/json") ?? false;
+    let withdrawalDetails: z.infer<typeof withdrawalSchema>;
+    let documents:
+      | { kind: "private"; files: z.infer<typeof privateDocumentsSchema> }
+      | { kind: "local"; files: File[] };
+    if (privateUpload) {
+      const parsed = privateWithdrawalSchema.safeParse(await request.json().catch(() => null));
+      if (!parsed.success) throw new FinanceDocumentError("Invalid withdrawal details or supporting documents.", 400);
+      const { documents: privateFiles, ...details } = parsed.data;
+      withdrawalDetails = details;
+      documents = { kind: "private", files: privateFiles };
+    } else {
+      const formData = await request.formData();
+      const parsed = withdrawalSchema.safeParse({
+        amount: formData.get("amount"),
+        currency: formData.get("currency"),
+        reason: formData.get("reason"),
+        date: formData.get("date"),
+      });
+      if (!parsed.success) throw new FinanceDocumentError("Invalid withdrawal request details.", 400);
+      withdrawalDetails = parsed.data;
+      const submittedFiles = formData.getAll("documents");
+      if (submittedFiles.some((file) => !isUploadedFile(file))) {
+        throw new FinanceDocumentError("Invalid supporting document.", 400);
+      }
+      const files = submittedFiles.filter(isUploadedFile);
+      if (!files.length) throw new FinanceDocumentError("Attach at least one supporting document.", 400);
+      if (files.length > 5) throw new FinanceDocumentError("At most five supporting documents may be attached.", 400);
+      documents = { kind: "local", files };
     }
-    const files = submittedFiles.filter(isUploadedFile);
-    if (!files.length) throw new FinanceDocumentError("Attach at least one supporting document.", 400);
-    if (files.length > 5) throw new FinanceDocumentError("At most five supporting documents may be attached.", 400);
 
     const withdrawal = await withDbUser(actor.id, requestIp(request.headers), async (client) => {
       const fund = await getEmergencyFund(client, true);
@@ -143,13 +176,13 @@ export async function POST(request: Request) {
 
       const amount = await convertFundCurrency(
         client,
-        parsed.data.amount,
-        parsed.data.currency,
+        withdrawalDetails.amount,
+        withdrawalDetails.currency,
         fund.currency,
-        parsed.data.date,
+        withdrawalDetails.date,
       );
       if (amount === "0.00") throw new EmergencyFundError("The withdrawal rounds to zero in the fund currency.", 400);
-      const fxRate = await historicalRateToUsd(client, fund.currency, parsed.data.date);
+      const fxRate = await historicalRateToUsd(client, fund.currency, withdrawalDetails.date);
       const amountUsd = (await client.query<{ value: string }>(
         "SELECT round($1::numeric * $2::numeric, 2)::text AS value",
         [amount, fxRate],
@@ -193,24 +226,45 @@ export async function POST(request: Request) {
           actor.id,
           amount,
           fund.currency,
-          parsed.data.amount,
-          parsed.data.currency,
-          parsed.data.reason,
-          parsed.data.date,
+          withdrawalDetails.amount,
+          withdrawalDetails.currency,
+          withdrawalDetails.reason,
+          withdrawalDetails.date,
         ],
       );
       const id = created.rows[0].id;
-      for (const file of files) {
-        const document = await storeFinanceDocument(file);
-        storedKeys.push(document.storageKey);
+      async function attachDocument(document: Awaited<ReturnType<typeof storeFinanceDocument>>) {
         await client.query(
           `INSERT INTO documents(
              owner_table, owner_id, title, file_name, storage_path, mime_type,
              size_bytes, sha256, confidentiality, uploaded_by
            )
            VALUES ('fund_withdrawals', $1, $2, $2, $3, $4, $5, $6, 'finance', $7)`,
-          [id, document.fileName, document.storageKey, document.mimeType, document.sizeBytes, document.sha256, actor.id],
+          [id, document.fileName, document.storageKey, document.mimeType, document.sizeBytes, document.sha256, actorId],
         );
+      }
+      if (documents.kind === "private") {
+        for (const file of documents.files) {
+          if (!belongsToPrivateUpload(file.storagePath, "fund-withdrawal", actorId)) {
+            throw new FinanceDocumentError("Invalid private supporting document path.", 400);
+          }
+          storedKeys.push(file.storagePath);
+          const document = await inspectPrivateFinanceDocument(
+            file.storagePath,
+            file.fileName,
+            file.contentType,
+            file.sizeBytes,
+            actorId,
+            "fund-withdrawal",
+          );
+          await attachDocument(document);
+        }
+      } else {
+        for (const file of documents.files) {
+          const document = await storeFinanceDocument(file);
+          storedKeys.push(document.storageKey);
+          await attachDocument(document);
+        }
       }
 
       const approvalResult = await client.query<{ id: string }>(
@@ -225,7 +279,7 @@ export async function POST(request: Request) {
           approval.workflowId,
           id,
           actor.id,
-          `Retrait du fonds · ${parsed.data.reason}`,
+          `Retrait du fonds · ${withdrawalDetails.reason}`,
           amount,
           fund.currency,
           amountUsd,

@@ -100,7 +100,7 @@ Exécutez-le depuis un poste de confiance avec l’application saine sur `127.0.
 - **Paiements et dettes** : un paiement/encaissement crée une transaction liée en brouillon. La dette sert au suivi du solde; chaque remboursement crée une dépense brouillon liée, réserve son montant et ne réduit le solde qu’après validation.
 - **Recherche et export** : filtre des transactions par période, type, état et recherche (numéro, description, entité, compte ou catégorie); export CSV filtré jusqu’à 10 000 lignes.
 - **Ajustements** : création avec montant positif et sens explicite (augmentation ou diminution du solde); l’écriture inverse conserve le montant et inverse le sens.
-- **Justificatifs Finance en local** : PDF, JPEG et PNG de 10 Mo maximum sont enregistrés hors du dépôt et du répertoire public dans `%USERPROFILE%\.mojo-erp\private-finance-documents`. Le créateur peut joindre un fichier à son brouillon; la lecture exige la permission Finance de l’entité ou l’appartenance au brouillon. `FINANCE_DOCUMENTS_DIR` peut remplacer le chemin local. Ce stockage n’est pas synchronisé vers le cloud; choisir et configurer le fournisseur avant un déploiement hébergé.
+- **Justificatifs Finance** : PDF, JPEG et PNG de 10 Mo maximum sont enregistrés hors du dépôt et du répertoire public. En local, le chemin par défaut est `%USERPROFILE%\.mojo-erp\private-finance-documents` (`FINANCE_DOCUMENTS_DIR` le remplace). Sur Vercel, les fichiers Finance/RH/fonds sont envoyés directement vers un Blob privé signé; les images Store acceptent PNG, JPEG ou WebP jusqu’à 5 Mo. Le créateur peut joindre un justificatif à son brouillon; sa lecture reste contrôlée par les permissions métier.
 - La recette technique isolée du 2026-11-01 couvre 73 contrôles API/DB sur taux, comptes, catégories, cycles, séparation des tâches, contre-passations, transferts, caisse, dettes, remboursements, justificatifs et exports. Les critères chiffrés de conversion combinée et l’équilibre de 50 opérations ont été vérifiés. Le rapport de recette est dans [`docs/lot4-finance-test-report.md`](./docs/lot4-finance-test-report.md); la base QA reste distincte de `mojo_erp`.
 - **Lot 4 accepté par Augustin le 2026-11-04.** La recette technique est documentée; le rapport ne remplace pas l’archive ZIP de livraison prévue par la feuille de route, qui reste à produire. Les seuils de caisse restent configurables et doivent être renseignés compte par compte avant les opérations.
 
@@ -176,6 +176,18 @@ npm run lint
 npm run typecheck
 npm run build
 ```
+
+## Hébergement Vercel (préparation)
+
+Le projet utilise PostgreSQL et ne peut pas être déployé avec la base locale Docker seule. La préparation Vercel accepte une nouvelle base Neon vide et un Blob privé; aucun compte cloud, aucune migration distante et aucun déploiement ne sont créés par ces instructions.
+
+1. Importez le dépôt dans Vercel avec le preset **Next.js**, laissez la commande de build `npm run build` et ne définissez pas de répertoire de sortie personnalisé. La configuration garde `standalone` pour les builds locaux/Docker et laisse Vercel gérer ses propres sorties.
+2. Créez une base Neon vide. Dans un terminal local de confiance, utilisez l’URL directe propriétaire de Neon uniquement pour appliquer les migrations et créer le premier administrateur. Définissez aussi `APP_DB_PASSWORD` avant `scripts/migrate.sh` pour configurer le rôle restreint `mojo_app`. Ne mettez jamais l’URL propriétaire dans Vercel.
+3. Configurez dans Vercel `DATABASE_URL` avec l’URL de connexion Neon du rôle `mojo_app` (idéalement l’endpoint poolé pour l’application), `APP_BASE_URL` avec l’adresse HTTPS `*.vercel.app`, et `JITSI_DOMAIN` avec le nom d’hôte public Jitsi, sans `https://` ni chemin. Pour les réunions authentifiées, ajoutez `JITSI_APP_ID` et `JITSI_APP_SECRET` correspondant à la configuration JWT du serveur Jitsi.
+4. Depuis le tableau de bord Vercel, connectez un Blob Store **privé** au projet. Vercel fournit alors l’identifiant du store et l’authentification OIDC nécessaires; ne copiez aucun jeton dans le code ou dans le navigateur. Les transferts directs signés conservent les limites de 10 Mo pour les documents et 5 Mo pour les images malgré la limite de taille des requêtes des Functions.
+5. Activez le déploiement puis vérifiez la connexion, les permissions et les téléversements avant d’utiliser la base. SMTP, les rappels planifiés et les notifications push sont optionnels et nécessitent leurs variables dédiées; configurez-les uniquement si ces fonctions sont utilisées.
+
+Pour protéger les identifiants, saisissez l’URL Neon et les secrets à l’invite de votre terminal ou dans le gestionnaire de variables Vercel, jamais dans le chat, un commit ou une capture. L’hôte Jitsi indiqué est `meet.mojopiktures.com`; configurez aussi son JWT et les secrets correspondants avant de valider les réunions. N’importez pas les données locales dans la base vide sans décision séparée.
 
 ## Sécurité et production
 

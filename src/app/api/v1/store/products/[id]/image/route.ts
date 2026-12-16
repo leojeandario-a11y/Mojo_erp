@@ -2,10 +2,24 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth";
 import { requestIp, withDbUser } from "@/lib/db";
-import { deleteStoreProductImage, readStoreProductImage, saveStoreProductImage } from "@/lib/store-files";
+import { belongsToPrivateUpload } from "@/lib/private-blob-storage";
+import {
+  deleteStoreProductImage,
+  inspectPrivateStoreProductImage,
+  MAX_STORE_PRODUCT_IMAGE_SIZE,
+  readStoreProductImage,
+  saveStoreProductImage,
+} from "@/lib/store-files";
 import { getStoreEntity, requireStorePermission, StorePolicyError } from "@/lib/store";
 
 type RouteContext = { params: Promise<{ id: string }> };
+
+const privateImageSchema = z.object({
+  storagePath: z.string().max(512),
+  fileName: z.string().min(1).max(255),
+  contentType: z.string().min(1).max(100),
+  sizeBytes: z.number().int().positive().max(MAX_STORE_PRODUCT_IMAGE_SIZE),
+}).strict();
 
 export async function GET(request: Request, context: RouteContext) {
   const actor = await getSession(request.headers);
@@ -48,10 +62,31 @@ export async function POST(request: Request, context: RouteContext) {
   if (!z.uuid().safeParse(id).success) return NextResponse.json({ error: "Invalid product id." }, { status: 400 });
 
   let uploaded: Awaited<ReturnType<typeof saveStoreProductImage>>;
+  let privateStoragePath: string | null = null;
   try {
-    const form = await request.formData();
-    const file = form.get("file");
-    if (!(file instanceof File)) return NextResponse.json({ error: "An image file is required." }, { status: 400 });
+    const privateUpload = request.headers.get("content-type")?.includes("application/json") ?? false;
+    let upload:
+      | { kind: "private"; storagePath: string; contentType: string; sizeBytes: number }
+      | { kind: "local"; file: File };
+    if (privateUpload) {
+      const parsed = privateImageSchema.safeParse(await request.json().catch(() => null));
+      if (!parsed.success) return NextResponse.json({ error: "Invalid private product image details." }, { status: 400 });
+      if (!belongsToPrivateUpload(parsed.data.storagePath, "store-product-image", actor.id)) {
+        return NextResponse.json({ error: "Invalid private product image path." }, { status: 400 });
+      }
+      privateStoragePath = parsed.data.storagePath;
+      upload = {
+        kind: "private",
+        storagePath: parsed.data.storagePath,
+        contentType: parsed.data.contentType,
+        sizeBytes: parsed.data.sizeBytes,
+      };
+    } else {
+      const form = await request.formData();
+      const file = form.get("file");
+      if (!(file instanceof File)) return NextResponse.json({ error: "An image file is required." }, { status: 400 });
+      upload = { kind: "local", file };
+    }
     await withDbUser(actor.id, requestIp(request.headers), async (client) => {
       const store = await getStoreEntity(client);
       await requireStorePermission(client, actor, "store.product.manage", store.id);
@@ -61,8 +96,15 @@ export async function POST(request: Request, context: RouteContext) {
       );
       if (!product.rowCount) throw new StorePolicyError("Product not found.", 404);
     });
-    uploaded = await saveStoreProductImage(file);
+    uploaded = upload.kind === "private"
+      ? await inspectPrivateStoreProductImage(upload.storagePath, actor.id, upload.sizeBytes, upload.contentType)
+      : await saveStoreProductImage(upload.file);
   } catch (error) {
+    if (privateStoragePath) {
+      await deleteStoreProductImage(privateStoragePath).catch((cleanupError) => {
+        console.error("Unable to remove an unverified Store product image.", cleanupError);
+      });
+    }
     if (error instanceof StorePolicyError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }

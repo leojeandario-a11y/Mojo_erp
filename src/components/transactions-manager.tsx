@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useState, type FormEvent } from "reac
 import type { Locale } from "@/lib/auth";
 import { translate } from "@/lib/i18n";
 import { formatMoney } from "@/lib/money.mjs";
+import { privateUploadsEnabled, uploadPrivateFile } from "@/lib/private-blob-upload";
 
 interface TransactionAccount {
   id: string;
@@ -213,12 +214,19 @@ export function TransactionsManager({
       setNotice(`${text("transactionCreated")} ${result.txNumber}`);
       formElement.reset();
       if (supportingDocument instanceof File && supportingDocument.size > 0) {
-        const documentForm = new FormData();
-        documentForm.set("file", supportingDocument);
-        const documentResponse = await fetch(`/api/v1/finance/transactions/${result.id}/documents`, {
-          method: "POST",
-          body: documentForm,
-        });
+        const documentUrl = `/api/v1/finance/transactions/${result.id}/documents`;
+        let documentResponse: Response;
+        if (await privateUploadsEnabled()) {
+          documentResponse = await fetch(documentUrl, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(await uploadPrivateFile(supportingDocument, "finance-transaction", result.id)),
+          });
+        } else {
+          const documentForm = new FormData();
+          documentForm.set("file", supportingDocument);
+          documentResponse = await fetch(documentUrl, { method: "POST", body: documentForm });
+        }
         if (!documentResponse.ok) {
           setTransactionError(`${text("documentError")} ${await responseError(documentResponse, text("requestFailed"))}`);
         } else {

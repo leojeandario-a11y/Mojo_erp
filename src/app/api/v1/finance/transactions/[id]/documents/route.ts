@@ -3,9 +3,24 @@ import { z } from "zod";
 import { getSession } from "@/lib/auth";
 import { requestIp, withDbUser } from "@/lib/db";
 import { hasEntityPermission } from "@/lib/permissions";
-import { FinanceDocumentError, isUploadedFile, MAX_FINANCE_DOCUMENT_SIZE, removeFinanceDocument, storeFinanceDocument } from "@/lib/finance-documents";
+import {
+  FinanceDocumentError,
+  inspectPrivateFinanceDocument,
+  isUploadedFile,
+  MAX_FINANCE_DOCUMENT_SIZE,
+  removeFinanceDocument,
+  storeFinanceDocument,
+} from "@/lib/finance-documents";
+import { belongsToPrivateUpload } from "@/lib/private-blob-storage";
 
 type RouteContext = { params: Promise<{ id: string }> };
+
+const privateDocumentSchema = z.object({
+  storagePath: z.string().max(512),
+  fileName: z.string().min(1).max(255),
+  contentType: z.string().min(1).max(100),
+  sizeBytes: z.number().int().positive().max(MAX_FINANCE_DOCUMENT_SIZE),
+}).strict();
 
 export async function GET(request: Request, { params }: RouteContext) {
   const actor = await getSession(request.headers);
@@ -61,10 +76,37 @@ export async function POST(request: Request, { params }: RouteContext) {
 
   let storageKey: string | null = null;
   try {
-    const formData = await request.formData();
-    const file = formData.get("file");
-    if (!isUploadedFile(file)) throw new FinanceDocumentError("A supporting document file is required.", 400);
-    if (file.size > MAX_FINANCE_DOCUMENT_SIZE) throw new FinanceDocumentError("Supporting documents cannot exceed 10 MB.", 413);
+    const privateUpload = request.headers.get("content-type")?.includes("application/json") ?? false;
+    let upload:
+      | { kind: "private"; document: Awaited<ReturnType<typeof inspectPrivateFinanceDocument>> }
+      | { kind: "local"; file: File };
+    if (privateUpload) {
+      const parsed = privateDocumentSchema.safeParse(await request.json().catch(() => null));
+      if (!parsed.success) throw new FinanceDocumentError("Invalid private supporting document details.", 400);
+      if (!belongsToPrivateUpload(parsed.data.storagePath, "finance-transaction", actor.id)) {
+        throw new FinanceDocumentError("Invalid private document path.", 400);
+      }
+      storageKey = parsed.data.storagePath;
+      upload = {
+        kind: "private",
+        document: await inspectPrivateFinanceDocument(
+          parsed.data.storagePath,
+          parsed.data.fileName,
+          parsed.data.contentType,
+          parsed.data.sizeBytes,
+          actor.id,
+          "finance-transaction",
+        ),
+      };
+    } else {
+      const formData = await request.formData();
+      const entry = formData.get("file");
+      if (!isUploadedFile(entry)) throw new FinanceDocumentError("A supporting document file is required.", 400);
+      if (entry.size > MAX_FINANCE_DOCUMENT_SIZE) {
+        throw new FinanceDocumentError("Supporting documents cannot exceed 10 MB.", 413);
+      }
+      upload = { kind: "local", file: entry };
+    }
 
     const document = await withDbUser(actor.id, requestIp(request.headers), async (client) => {
       const result = await client.query<{ entity_id: string; created_by: string | null; status: string }>(
@@ -85,7 +127,7 @@ export async function POST(request: Request, { params }: RouteContext) {
       );
       if (!allowed.rows[0]?.allowed) throw new FinanceDocumentError("Permission denied for this entity.", 403);
 
-      const stored = await storeFinanceDocument(file);
+      const stored = upload.kind === "private" ? upload.document : await storeFinanceDocument(upload.file);
       storageKey = stored.storageKey;
       const inserted = await client.query<{ id: string }>(
         `INSERT INTO documents(owner_table, owner_id, title, file_name, storage_path, mime_type, size_bytes, sha256, confidentiality, uploaded_by)
@@ -97,7 +139,11 @@ export async function POST(request: Request, { params }: RouteContext) {
     });
     return NextResponse.json({ document }, { status: 201 });
   } catch (error) {
-    if (storageKey) await removeFinanceDocument(storageKey).catch(() => undefined);
+    if (storageKey) {
+      await removeFinanceDocument(storageKey).catch((cleanupError) => {
+        console.error("Unable to remove an unlinked finance document.", cleanupError);
+      });
+    }
     if (error instanceof FinanceDocumentError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }

@@ -5,6 +5,7 @@ import type { Locale } from "@/lib/auth";
 import { translate } from "@/lib/i18n";
 import { formatMoney } from "@/lib/money.mjs";
 import { DocumentHeader } from "@/components/document-header";
+import { privateUploadsEnabled, uploadPrivateFile } from "@/lib/private-blob-upload";
 
 type Currency = "HTG" | "USD";
 type FundTab = "overview" | "rates" | "contributions" | "withdrawals" | "reports";
@@ -292,10 +293,34 @@ export function EmergencyFundManager({ locale }: { locale: Locale }) {
     setNotice("");
     setSaving(true);
     try {
-      const response = await fetch("/api/v1/finance/emergency-fund/withdrawals", {
-        method: "POST",
-        body: new FormData(event.currentTarget),
-      });
+      const formData = new FormData(form);
+      let response: Response;
+      if (await privateUploadsEnabled()) {
+        const documents = formData.getAll("documents").filter((file): file is File => file instanceof File && file.size > 0);
+        if (documents.length === 0 || documents.length > 5) {
+          throw new Error("Attach between one and five supporting documents.");
+        }
+        const uploadedDocuments = [];
+        for (const file of documents) {
+          uploadedDocuments.push(await uploadPrivateFile(file, "fund-withdrawal"));
+        }
+        response = await fetch("/api/v1/finance/emergency-fund/withdrawals", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            amount: formData.get("amount"),
+            currency: formData.get("currency"),
+            reason: formData.get("reason"),
+            date: formData.get("date"),
+            documents: uploadedDocuments,
+          }),
+        });
+      } else {
+        response = await fetch("/api/v1/finance/emergency-fund/withdrawals", {
+          method: "POST",
+          body: formData,
+        });
+      }
       const body = await response.json() as ApiError;
       if (!response.ok) throw new Error(body.error ?? text("requestFailed"));
       setNotice(text("fundWithdrawalSubmitted"));

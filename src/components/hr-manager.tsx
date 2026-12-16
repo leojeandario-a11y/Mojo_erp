@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { DocumentHeader } from "@/components/document-header";
+import { privateUploadsEnabled, uploadPrivateFile } from "@/lib/private-blob-upload";
 
 interface Employee {
   id: string; employee_code: string; first_name: string; last_name: string;
@@ -161,7 +162,18 @@ export function HrManager({ canManage, canManageAttendance }: { canManage: boole
     const form = event.currentTarget;
     const data = new FormData(form);
     try {
-      await api(`/api/v1/hr/employees/${selectedEmployee}/documents`, { method: "POST", body: data });
+      if (await privateUploadsEnabled()) {
+        const file = data.get("file");
+        if (!(file instanceof File) || !file.size) throw new Error("Choisissez un fichier à téléverser.");
+        const uploaded = await uploadPrivateFile(file, "hr-employee", selectedEmployee);
+        await api(`/api/v1/hr/employees/${selectedEmployee}/documents`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...uploaded, documentKind: data.get("documentKind") }),
+        });
+      } else {
+        await api(`/api/v1/hr/employees/${selectedEmployee}/documents`, { method: "POST", body: data });
+      }
       setNotice("Document confidentiel ajouté au dossier.");
       form.reset();
       const result = await api<{ documents: HrDocument[] }>(`/api/v1/hr/employees/${selectedEmployee}/documents`);
